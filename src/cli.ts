@@ -1,64 +1,140 @@
 #!/usr/bin/env node
+import { realpathSync } from "node:fs";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import { ALL_EXCHANGES } from "./exchanges/index.js";
 import { DEFAULT_SYMBOLS, fetchFundingRadar } from "./radar.js";
 import type { ExchangeId, RadarResult } from "./types.js";
 
-function parseArgs(argv: string[]) {
+const require = createRequire(import.meta.url);
+const pkg = require("../package.json") as { version?: string };
+const VERSION = pkg.version ?? "0.1.1";
+
+class UsageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UsageError";
+  }
+}
+
+export interface CliOptions {
+  symbols: string[];
+  exchanges?: ExchangeId[];
+  json: boolean;
+  watchSec: number;
+  timeoutMs: number;
+  showHelp: boolean;
+  showVersion: boolean;
+}
+
+const HELP_TEXT = [
+  "perp-funding-radar - live perpetual futures funding rates across 10 crypto exchanges",
+  "",
+  "Usage:",
+  "  perp-funding-radar [SYMBOLS...] [OPTIONS]",
+  "",
+  "Options:",
+  "  --exchanges <list>  Comma-separated exchanges (default: all 10)",
+  `                      Available: ${ALL_EXCHANGES.join(", ")}`,
+  "  --json              Print machine-readable JSON output (for scripts, jq, or agents)",
+  "  --watch <seconds>   Refresh continuously every N seconds (minimum 5)",
+  "  --timeout <ms>      Per-exchange request timeout in milliseconds (default: 12000)",
+  "  -v, --version       Print version number",
+  "  -h, --help          Show this help text",
+  "",
+  "Examples:",
+  "  perp-funding-radar BTC ETH SOL",
+  "  perp-funding-radar BTC --exchanges=hyperliquid,binance,okx --json",
+  "  perp-funding-radar ETH SOL --watch 30 --timeout 15000",
+].join("\n");
+
+function parseExchangeList(rawValue: string): ExchangeId[] {
+  const parts = rawValue
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.length > 0);
+  if (parts.length === 0) {
+    throw new UsageError(`No exchanges specified. Available: ${ALL_EXCHANGES.join(", ")}`);
+  }
+  const allowed = new Set<string>(ALL_EXCHANGES);
+  const invalid = parts.filter((p) => !allowed.has(p));
+  if (invalid.length > 0) {
+    throw new UsageError(
+      `Unknown exchange(s): ${invalid.join(", ")}. Available: ${ALL_EXCHANGES.join(", ")}`
+    );
+  }
+  return Array.from(new Set(parts)) as ExchangeId[];
+}
+
+export function parseArgs(argv: string[]): CliOptions {
   const symbols: string[] = [];
   let exchanges: ExchangeId[] | undefined;
   let json = false;
   let watchSec = 0;
+  let timeoutMs = 12_000;
+  let showHelp = false;
+  let showVersion = false;
 
-  for (const arg of argv) {
-    if (arg === "--json") {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === "--help" || arg === "-h") {
+      showHelp = true;
+    } else if (arg === "--version" || arg === "-v") {
+      showVersion = true;
+    } else if (arg === "--json") {
       json = true;
     } else if (arg.startsWith("--exchanges=")) {
-      const raw = arg.slice("--exchanges=".length).split(",").map((s) => s.trim().toLowerCase());
-      const valid = raw.filter((s): s is ExchangeId =>
-        (ALL_EXCHANGES as readonly string[]).includes(s)
-      );
-      if (valid.length === 0) {
-        throw new Error(`No valid exchanges specified. Available: ${ALL_EXCHANGES.join(", ")}`);
+      exchanges = parseExchangeList(arg.slice("--exchanges=".length));
+    } else if (arg === "--exchanges") {
+      const next = argv[++i];
+      if (!next || next.startsWith("-")) {
+        throw new UsageError("--exchanges requires a comma-separated list of exchanges");
       }
-      exchanges = valid;
+      exchanges = parseExchangeList(next);
     } else if (arg.startsWith("--watch=")) {
       const secs = Number(arg.slice("--watch=".length));
       if (!Number.isFinite(secs) || secs < 5) {
-        throw new Error("--watch must be a number of seconds >= 5");
+        throw new UsageError("--watch must be a number of seconds >= 5");
       }
       watchSec = secs;
-    } else if (arg === "--help" || arg === "-h") {
-      console.log(
-        [
-          "perp-funding-radar - live perpetual futures funding rates across 10 exchanges",
-          "",
-          "Usage:",
-          "  perp-funding-radar [SYMBOLS...] [OPTIONS]",
-          "",
-          "Options:",
-          "  --exchanges=list   Comma-separated exchanges (default: all 10)",
-          `                     Available: ${ALL_EXCHANGES.join(", ")}`,
-          "  --json             Print raw JSON output (for piping into scripts/agents)",
-          "  --watch=SECONDS    Refresh continuously every N seconds (minimum 5)",
-          "  -h, --help         Show this help text",
-          "",
-          "Examples:",
-          "  perp-funding-radar BTC ETH SOL",
-          "  perp-funding-radar BTC --exchanges=hyperliquid,binance,okx --json",
-          "  perp-funding-radar ETH SOL --watch=30",
-        ].join("\n")
-      );
-      process.exit(0);
-    } else if (!arg.startsWith("-")) {
-      symbols.push(arg.toUpperCase());
+    } else if (arg === "--watch") {
+      const next = argv[++i];
+      const secs = Number(next);
+      if (!next || !Number.isFinite(secs) || secs < 5) {
+        throw new UsageError("--watch must be a number of seconds >= 5");
+      }
+      watchSec = secs;
+    } else if (arg.startsWith("--timeout=")) {
+      const ms = Number(arg.slice("--timeout=".length));
+      if (!Number.isFinite(ms) || ms < 500) {
+        throw new UsageError("--timeout must be a number of milliseconds >= 500");
+      }
+      timeoutMs = Math.floor(ms);
+    } else if (arg === "--timeout") {
+      const next = argv[++i];
+      const ms = Number(next);
+      if (!next || !Number.isFinite(ms) || ms < 500) {
+        throw new UsageError("--timeout must be a number of milliseconds >= 500");
+      }
+      timeoutMs = Math.floor(ms);
+    } else if (arg.startsWith("-")) {
+      throw new UsageError(`Unknown option: ${arg}. Run with --help for usage.`);
+    } else {
+      const sym = arg.trim().toUpperCase();
+      if (sym.length > 0 && !symbols.includes(sym)) {
+        symbols.push(sym);
+      }
     }
   }
 
   return {
-    symbols: symbols.length ? symbols : DEFAULT_SYMBOLS,
+    symbols: symbols.length ? symbols : [...DEFAULT_SYMBOLS],
     exchanges,
     json,
     watchSec,
+    timeoutMs,
+    showHelp,
+    showVersion,
   };
 }
 
@@ -126,10 +202,11 @@ function printTable(result: RadarResult): void {
   }
 }
 
-async function runOnce(opts: ReturnType<typeof parseArgs>) {
+async function runOnce(opts: CliOptions): Promise<void> {
   const result = await fetchFundingRadar({
     symbols: opts.symbols,
     exchanges: opts.exchanges,
+    timeoutMs: opts.timeoutMs,
   });
   if (opts.json) {
     console.log(JSON.stringify(result, null, 2));
@@ -138,18 +215,66 @@ async function runOnce(opts: ReturnType<typeof parseArgs>) {
   }
 }
 
-async function main() {
+async function main(): Promise<void> {
+  process.stdout.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code === "EPIPE") process.exit(0);
+  });
+
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.showHelp) {
+    console.log(HELP_TEXT);
+    return;
+  }
+  if (opts.showVersion) {
+    console.log(VERSION);
+    return;
+  }
+
   await runOnce(opts);
+
   if (opts.watchSec > 0) {
-    setInterval(() => {
-      if (!opts.json) console.clear();
-      void runOnce(opts);
-    }, opts.watchSec * 1000);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const stop = () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      process.exit(0);
+    };
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+
+    const scheduleNext = () => {
+      if (stopped) return;
+      timer = setTimeout(async () => {
+        if (stopped) return;
+        try {
+          if (!opts.json) console.clear();
+          await runOnce(opts);
+        } catch (err) {
+          console.error(err instanceof Error ? err.message : String(err));
+        }
+        scheduleNext();
+      }, opts.watchSec * 1000);
+    };
+
+    scheduleNext();
   }
 }
 
-main().catch((err) => {
-  console.error(err instanceof Error ? err.message : String(err));
-  process.exit(1);
-});
+function isMainModule(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(entry);
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) {
+  main().catch((err) => {
+    console.error(err instanceof Error ? err.message : String(err));
+    process.exit(err instanceof UsageError ? 2 : 1);
+  });
+}

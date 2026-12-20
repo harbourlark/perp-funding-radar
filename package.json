@@ -1,9 +1,12 @@
 {
   "name": "perp-funding-radar",
-  "version": "0.1.0",
-  "description": "Live perpetual futures funding rate and cross-exchange spread CLI in TypeScript across Hyperliquid and major crypto exchanges.",
+  "version": "0.1.1",
+  "description": "Zero-config TypeScript CLI and library for comparing live perpetual futures funding rates, annualised APR, and cross-exchange spreads across Hyperliquid and 9 major crypto exchanges.",
   "type": "module",
   "license": "MIT",
+  "author": "harbourlark",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "bin": {
     "perp-funding-radar": "./dist/cli.js"
   },
@@ -11,19 +14,38 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "SECURITY.md"
+  ],
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "start": "tsx src/cli.ts"
+    "start": "node dist/cli.js",
+    "smoke": "node examples/smoke-radar.mjs",
+    "prepublishOnly": "npm run typecheck && npm run build"
   },
   "keywords": [
     "hyperliquid",
+    "hyperliquid-api",
+    "hyperliquid-sdk",
+    "hyperliquid-typescript-sdk",
+    "hyperliquid-javascript-sdk",
+    "binance-api",
+    "binance-typescript-sdk",
+    "crypto-exchange-api",
     "funding-rate",
     "perpetual-futures",
+    "perpetuals",
     "crypto",
     "typescript",
+    "nodejs",
     "cli",
     "binance",
     "bybit",
@@ -33,8 +55,12 @@
     "kucoin",
     "kraken",
     "htx",
-    "coinbase"
+    "coinbase",
+    "siebly"
   ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "dependencies": {
     "@siebly/hyperliquid-api": "^1.0.5",
     "binance": "^3.7.0",
@@ -52,9 +78,6 @@
     "tsx": "^4.19.0",
     "typescript": "^5.7.0"
   },
-  "files": [
-    "dist"
-  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/harbourlark/perp-funding-radar.git"

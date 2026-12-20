@@ -12,7 +12,9 @@ export const DEFAULT_SYMBOLS = ["BTC", "ETH", "SOL"];
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} timed out after ${ms}ms`));
+    }, ms);
     promise.then(
       (val) => {
         clearTimeout(timer);
@@ -34,14 +36,26 @@ function formatError(err: unknown): string {
   return String(err);
 }
 
+function dedupe<T>(items: readonly T[]): T[] {
+  return Array.from(new Set(items));
+}
+
 export async function fetchFundingRadar(options: RadarOptions = {}): Promise<RadarResult> {
-  const symbols = (options.symbols?.length ? options.symbols : DEFAULT_SYMBOLS).map((s) =>
-    s.trim().toUpperCase()
-  );
-  const exchanges: readonly ExchangeId[] = options.exchanges?.length
-    ? options.exchanges
-    : ALL_EXCHANGES;
-  const timeoutMs = options.timeoutMs ?? 12_000;
+  const rawSymbols = (options.symbols?.length ? options.symbols : DEFAULT_SYMBOLS)
+    .map((s) => s.trim().toUpperCase())
+    .filter((s) => s.length > 0);
+  const symbols = rawSymbols.length > 0 ? dedupe(rawSymbols) : [...DEFAULT_SYMBOLS];
+
+  const exchanges: ExchangeId[] = options.exchanges?.length
+    ? dedupe(options.exchanges)
+    : [...ALL_EXCHANGES];
+
+  const timeoutMs =
+    typeof options.timeoutMs === "number" &&
+    Number.isFinite(options.timeoutMs) &&
+    options.timeoutMs > 0
+      ? options.timeoutMs
+      : 12_000;
 
   const settled = await Promise.allSettled(
     exchanges.map((ex) => withTimeout(EXCHANGE_FETCHERS[ex](symbols), timeoutMs, ex))

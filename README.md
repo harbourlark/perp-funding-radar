@@ -1,44 +1,73 @@
 # perp-funding-radar
 
-A lightweight TypeScript CLI and library for comparing live perpetual futures funding rates, annualised carry (APR), and cross-exchange spreads across 10 crypto exchanges in parallel.
+[![CI](https://github.com/harbourlark/perp-funding-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/harbourlark/perp-funding-radar/actions/workflows/ci.yml)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6)](https://www.typescriptlang.org/)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933)](https://nodejs.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-No API keys are required. All requests use public market data endpoints.
+A zero-config TypeScript CLI and library for comparing live perpetual futures funding rates, annualised APR, and cross-exchange spreads across Hyperliquid and 9 major crypto exchanges in parallel.
 
-## Supported exchanges
+No API keys are required. All requests use public market data endpoints through the typed [Siebly](https://siebly.io) crypto exchange SDKs.
 
-- Hyperliquid (`@siebly/hyperliquid-api`)
-- Binance USD-M (`binance`)
-- Bybit Linear (`bybit-api`)
-- OKX Swap (`okx-api`)
-- Bitget USDT-M (`bitget-api`)
-- Gate.io USDT (`gateio-api`)
-- KuCoin Futures (`kucoin-api`)
-- Kraken Futures (`@siebly/kraken-api`)
-- HTX Linear Swap (`@siebly/htx-api`)
-- Coinbase Perpetuals (`coinbase-api`)
+## Architecture
 
-## Install from npm
-
-Run it straight away with `npx`:
-
-```bash
-npx perp-funding-radar --help
+```text
+  perp-funding-radar BTC ETH SOL [--exchanges=...] [--json] [--watch=30]
+                                |
+                                v
+               fetchFundingRadar() (Promise.allSettled + timeout)
+       +------------+-----------+-----------+------------+-----------+
+       |            |           |           |            |           |
+  Hyperliquid    Binance      Bybit        OKX        Bitget     (+ Gate.io,
+  (1h rate)     (8h rate)   (8h rate)   (8h rate)   (8h rate)     KuCoin,
+       |            |           |           |            |        Kraken 1h,
+       +------------+-----------+-----------+------------+        HTX 8h,
+                                |                                 Coinbase 1h)
+                                v
+         Normalise funding interval -> annualised APR (%) + cross-exchange spreads
+                                |
+                   +------------+------------+
+                   |                         |
+            Terminal table            JSON (--json) / TS API
 ```
 
-Or install it globally to get the `perp-funding-radar` command:
+## Supported exchanges (all 10 active Siebly SDKs)
+
+| Exchange ID | Venue | Contract format | Interval | Siebly TypeScript SDK |
+| --- | --- | --- | --- | --- |
+| `hyperliquid` | Hyperliquid Perps | `BTC` | 1h | [`@siebly/hyperliquid-api`](https://github.com/sieblyio/hyperliquid-api) |
+| `binance` | Binance USD-M | `BTCUSDT` | 8h | [`binance`](https://github.com/tiagosiebler/binance) |
+| `bybit` | Bybit Linear | `BTCUSDT` | 8h | [`bybit-api`](https://github.com/tiagosiebler/bybit-api) |
+| `okx` | OKX Swap | `BTC-USDT-SWAP` | 8h | [`okx-api`](https://github.com/tiagosiebler/okx-api) |
+| `bitget` | Bitget USDT-M | `BTCUSDT` | 8h | [`bitget-api`](https://github.com/tiagosiebler/bitget-api) |
+| `gateio` | Gate.io USDT | `BTC_USDT` | 8h | [`gateio-api`](https://github.com/tiagosiebler/gateio-api) |
+| `kucoin` | KuCoin Futures | `XBTUSDTM` | 8h (dynamic) | [`kucoin-api`](https://github.com/tiagosiebler/kucoin-api) |
+| `kraken` | Kraken Futures | `PF_XBTUSD` | 1h | [`@siebly/kraken-api`](https://github.com/sieblyio/kraken-api) |
+| `htx` | HTX Linear Swap | `BTC-USDT` | 8h | [`@siebly/htx-api`](https://github.com/sieblyio/htx-api) |
+| `coinbase` | Coinbase Perpetuals | `BTC-PERP-INTX` | 1h | [`coinbase-api`](https://github.com/tiagosiebler/coinbase-api) |
+
+## Install
+
+Run directly with `npx`:
+
+```bash
+npx perp-funding-radar BTC ETH SOL
+```
+
+Install globally for the `perp-funding-radar` command:
 
 ```bash
 npm install -g perp-funding-radar
 perp-funding-radar --help
 ```
 
-Use it as a library in your own project:
+Or install as a library in a TypeScript / Node.js project:
 
 ```bash
 npm install perp-funding-radar
 ```
 
-## Quick start
+## Quick start from source
 
 ```bash
 git clone https://github.com/harbourlark/perp-funding-radar.git
@@ -48,45 +77,47 @@ npm run build
 node dist/cli.js BTC ETH SOL
 ```
 
-Or run directly with `tsx`:
+Run the live mainnet smoke suite (zero API keys required):
 
 ```bash
-npm start -- BTC ETH SOL
+npm run smoke
 ```
 
 ## CLI options
 
-```text
-perp-funding-radar [SYMBOLS...] [OPTIONS]
+| Option | Description | Default |
+| --- | --- | --- |
+| `[SYMBOLS...]` | Base asset symbols to query (case-insensitive, deduplicated) | `BTC ETH SOL` |
+| `--exchanges <list>` | Comma-separated exchange IDs (`--exchanges=a,b` also supported) | All 10 exchanges |
+| `--json` | Print raw JSON output for scripts, pipelines, or AI agents | `false` |
+| `--watch <seconds>` | Refresh continuously every N seconds (minimum `5`) | Off |
+| `--timeout <ms>` | Per-exchange request timeout in milliseconds (minimum `500`) | `12000` |
+| `-v, --version` | Print the package version | - |
+| `-h, --help` | Show help text | - |
 
-Options:
-  --exchanges=list   Comma-separated exchanges (default: all 10)
-                     Available: hyperliquid, binance, bybit, okx, bitget,
-                     gateio, kucoin, kraken, htx, coinbase
-  --json             Print JSON output for scripts, pipelines, or agents
-  --watch=SECONDS    Refresh continuously every N seconds (minimum 5)
-  -h, --help         Show help text
-```
-
-Examples:
+### CLI and `jq` recipes
 
 ```bash
 # Compare BTC and ETH across Hyperliquid, Binance, Bybit, and OKX
-node dist/cli.js BTC ETH --exchanges=hyperliquid,binance,bybit,okx
+perp-funding-radar BTC ETH --exchanges=hyperliquid,binance,okx,bybit
 
-# Machine-readable JSON output for piping into jq or downstream tools
-node dist/cli.js BTC SOL --json
+# Print only cross-exchange spreads sorted highest first with jq
+perp-funding-radar BTC ETH SOL --json | jq '.spreads | sort_by(-.aprSpreadPct)[] | {symbol, spread: (.aprSpreadPct | round), high: .highest.exchange, low: .lowest.exchange}'
 
-# Refresh every 30 seconds
-node dist/cli.js BTC ETH SOL --watch=30
+# Extract Hyperliquid vs Binance funding snapshots as compact JSON
+perp-funding-radar BTC ETH --exchanges=hyperliquid,binance --json | jq '.snapshots[] | {symbol, exchange, apr: .annualisedAprPct, mark: .markPrice}'
+
+# Continuous terminal watch every 30 seconds
+perp-funding-radar BTC ETH SOL --watch 30
 ```
 
-## Programmatic usage
+## Programmatic TypeScript API
 
 ```ts
-import { fetchFundingRadar } from "perp-funding-radar";
+import { fetchFundingRadar, ALL_EXCHANGES } from "perp-funding-radar";
+import type { RadarResult, FundingSnapshot, SymbolSpread } from "perp-funding-radar";
 
-const result = await fetchFundingRadar({
+const result: RadarResult = await fetchFundingRadar({
   symbols: ["BTC", "ETH", "SOL"],
   exchanges: ["hyperliquid", "binance", "bybit", "okx"],
   timeoutMs: 10_000,
@@ -99,11 +130,49 @@ for (const spread of result.spreads) {
 }
 ```
 
-## Notes on rates and venues
+Exported symbols:
+- `fetchFundingRadar(options?: RadarOptions): Promise<RadarResult>`
+- `ALL_EXCHANGES`: readonly array of all 10 supported `ExchangeId` values
+- `EXCHANGE_FETCHERS`: per-exchange fetcher map if you want to invoke a single venue directly
+- `DEFAULT_SYMBOLS`: `["BTC", "ETH", "SOL"]`
+- Types: `ExchangeId`, `FundingSnapshot`, `SymbolSpread`, `ExchangeError`, `RadarOptions`, `RadarResult`
 
-- Funding intervals differ by venue (for example, 1h on Hyperliquid and Kraken vs 8h on most centralised perp exchanges). All rates are normalised to an annualised APR percentage for side-by-side comparison.
-- If a venue is unavailable or geo-restricted from your network, the CLI reports it under `Skipped / unavailable venues` and still prints all remaining exchanges.
-- Built on the MIT-licensed TypeScript exchange SDKs from [Siebly](https://siebly.com) ([docs](https://docs.siebly.com/)).
+## Rate normalisation
+
+Funding settlement intervals differ by venue (for example, 1h on Hyperliquid, Kraken Futures, and Coinbase Perpetuals versus 8h on most centralised perpetual venues). Every snapshot normalises the periodic rate to an annualised percentage for side-by-side comparison:
+
+```text
+annualisedAprPct = fundingRate * (24 / intervalHours) * 365 * 100
+```
+
+## Security and API keys
+
+`perp-funding-radar` reads public market data only and never asks for API keys, private keys, or wallet credentials.
+
+If you extend this project to read private positions or place orders through any of the Siebly SDKs:
+- Apply strict IP whitelists to every exchange API key.
+- Grant only the minimum permissions needed for the task (for example, read-only or trading without withdrawals).
+- On Hyperliquid, use a dedicated API/agent wallet with no withdrawal rights rather than your master wallet key.
+
+## Troubleshooting
+
+- **A venue returns 0 rows or appears under `Skipped / unavailable venues`**: Some exchanges geo-restrict perpetual futures endpoints by IP region (for example, Coinbase perpetuals are only returned in eligible jurisdictions). Other exchanges still complete normally because every venue is isolated via `Promise.allSettled`.
+- **Slow networks or timeouts**: Raise the per-exchange timeout with `--timeout 20000` (or `timeoutMs: 20_000` in TypeScript).
+- **Invalid flag or exchange typo**: The CLI exits with status code `2` and prints the available exchange IDs so scripts fail fast instead of silently dropping a venue.
+
+## Siebly ecosystem and related tools
+
+Built with the typed TypeScript crypto exchange SDKs from [Siebly](https://siebly.com) ([siebly.io](https://siebly.io)):
+
+- Hyperliquid TypeScript SDK docs: [docs.siebly.com/hyperliquid/](https://docs.siebly.com/hyperliquid/)
+- Full multi-exchange SDK documentation: [docs.siebly.com](https://docs.siebly.com/)
+- Related open-source tools built on Siebly SDKs:
+  - [`hyperliquid-api-mcp`](https://github.com/harbourlark/hyperliquid-api-mcp) (MCP server for Hyperliquid)
+  - [`crypto-exchange-mcp-server`](https://github.com/harbourlark/crypto-exchange-mcp-server) (10-exchange MCP server)
+  - [`hyperliquid-ws-stream`](https://github.com/harbourlark/hyperliquid-ws-stream) (live Hyperliquid WebSocket CLI & NDJSON streamer)
+  - [`hyperliquid-live-chart`](https://github.com/harbourlark/hyperliquid-live-chart) (real-time Lightweight Charts v5 candlestick & L2 order book app)
+  - [`hyperliquid-cli`](https://github.com/harbourlark/hyperliquid-cli) (Hyperliquid terminal CLI)
+  - [`tradingview-hyperliquid-webhook`](https://github.com/harbourlark/tradingview-hyperliquid-webhook) (TradingView alert webhook to Hyperliquid)
 
 ## Licence
 
