@@ -82,7 +82,7 @@ for (const spread of result.spreads) {
 
 - Funding intervals differ by venue (for example, 1h on Hyperliquid and Kraken vs 8h on most centralised perp exchanges). All rates are normalised to an annualised APR percentage for side-by-side comparison.
 - If a venue is unavailable or geo-restricted from your network, the CLI reports it under `Skipped / unavailable venues` and still prints all remaining exchanges.
-- Built on the MIT-licensed TypeScript exchange SDKs from [Siebly](https://siebly.io) (docs at [sieblyio.github.io/docs](https://sieblyio.github.io/docs/)).
+- Built on the MIT-licensed TypeScript exchange SDKs from [Siebly](https://siebly.com) ([docs](https://docs.siebly.com/)).
 
 ## Licence
 
