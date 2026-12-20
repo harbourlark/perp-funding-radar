@@ -17,6 +17,27 @@ No API keys are required. All requests use public market data endpoints.
 - HTX Linear Swap (`@siebly/htx-api`)
 - Coinbase Perpetuals (`coinbase-api`)
 
+## Install from npm
+
+Run it straight away with `npx`:
+
+```bash
+npx perp-funding-radar --help
+```
+
+Or install it globally to get the `perp-funding-radar` command:
+
+```bash
+npm install -g perp-funding-radar
+perp-funding-radar --help
+```
+
+Use it as a library in your own project:
+
+```bash
+npm install perp-funding-radar
+```
+
 ## Quick start
 
 ```bash
