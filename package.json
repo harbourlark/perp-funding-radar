@@ -83,7 +83,7 @@
     "type": "git",
     "url": "git+https://github.com/harbourlark/perp-funding-radar.git"
   },
-  "homepage": "https://github.com/harbourlark/perp-funding-radar#readme",
+  "homepage": "https://docs.siebly.com/hyperliquid/",
   "bugs": {
     "url": "https://github.com/harbourlark/perp-funding-radar/issues"
   }
