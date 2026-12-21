@@ -18,6 +18,8 @@ export interface FundingSnapshot {
   fundingRate: number;
   /** Settlement interval in hours (e.g. 1 for Hyperliquid, 8 for most CEX perps). */
   intervalHours: number;
+  /** Funding rate rescaled to an 8 hour window (fundingRate * (8 / intervalHours)). */
+  fundingRate8h?: number;
   /** Annualised funding rate percentage (fundingRate * (24 / intervalHours) * 365 * 100). */
   annualisedAprPct: number;
   markPrice?: number;

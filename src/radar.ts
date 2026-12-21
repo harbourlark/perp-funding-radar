@@ -1,4 +1,4 @@
-import { ALL_EXCHANGES, EXCHANGE_FETCHERS } from "./exchanges/index.js";
+import { ALL_EXCHANGES, EXCHANGE_FETCHERS, enrichPerpPrices } from "./exchanges/index.js";
 import type {
   ExchangeError,
   ExchangeId,
@@ -36,6 +36,11 @@ function formatError(err: unknown): string {
   return String(err);
 }
 
+export function toRate8h(rate: number, intervalHours: number): number {
+  if (!(intervalHours > 0)) return rate;
+  return Number((rate * (8 / intervalHours)).toFixed(10));
+}
+
 function dedupe<T>(items: readonly T[]): T[] {
   return Array.from(new Set(items));
 }
@@ -67,11 +72,13 @@ export async function fetchFundingRadar(options: RadarOptions = {}): Promise<Rad
   settled.forEach((res, idx) => {
     const ex = exchanges[idx]!;
     if (res.status === "fulfilled") {
-      snapshots.push(...res.value);
+      snapshots.push(...res.value.map((v) => ({ ...v, fundingRate8h: toRate8h(v.fundingRate, v.intervalHours) })));
     } else {
       errors.push({ exchange: ex, message: formatError(res.reason) });
     }
   });
+
+  await enrichPerpPrices(snapshots);
 
   snapshots.sort((a, b) => {
     if (a.symbol !== b.symbol) return symbols.indexOf(a.symbol) - symbols.indexOf(b.symbol);

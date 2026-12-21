@@ -1,6 +1,6 @@
 {
   "name": "perp-funding-radar",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Zero-config TypeScript CLI and library for comparing live perpetual futures funding rates, annualised APR, and cross-exchange spreads across Hyperliquid and 9 major crypto exchanges.",
   "type": "module",
   "license": "MIT",
@@ -29,7 +29,8 @@
     "typecheck": "tsc --noEmit",
     "start": "node dist/cli.js",
     "smoke": "node examples/smoke-radar.mjs",
-    "prepublishOnly": "npm run typecheck && npm run build"
+    "prepublishOnly": "npm run typecheck && npm run test && npm run build",
+    "test": "tsc -p tsconfig.test.json && cp package.json dist-test/package.json && node --test dist-test/test/*.test.js"
   },
   "keywords": [
     "hyperliquid",

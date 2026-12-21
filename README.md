@@ -5,7 +5,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933)](https://nodejs.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-A zero-config TypeScript CLI and library for comparing live perpetual futures funding rates, annualised APR, and cross-exchange spreads across Hyperliquid and 9 major crypto exchanges in parallel.
+A zero-config TypeScript CLI and library for comparing live perpetual futures funding rates, annualised APR, cross-exchange spreads, and spot-perp basis across Hyperliquid and 9 major crypto exchanges in parallel.
 
 No API keys are required. All requests use public market data endpoints through the typed [Siebly](https://siebly.io) crypto exchange SDKs.
 
@@ -44,7 +44,7 @@ No API keys are required. All requests use public market data endpoints through 
 | `kucoin` | KuCoin Futures | `XBTUSDTM` | 8h (dynamic) | [`kucoin-api`](https://github.com/tiagosiebler/kucoin-api) |
 | `kraken` | Kraken Futures | `PF_XBTUSD` | 1h | [`@siebly/kraken-api`](https://github.com/sieblyio/kraken-api) |
 | `htx` | HTX Linear Swap | `BTC-USDT` | 8h | [`@siebly/htx-api`](https://github.com/sieblyio/htx-api) |
-| `coinbase` | Coinbase Perpetuals | `BTC-PERP-INTX` | 1h | [`coinbase-api`](https://github.com/tiagosiebler/coinbase-api) |
+| `coinbase` | Coinbase perpetual-style futures | `BIP-20DEC30-CDE` | 1h | [`coinbase-api`](https://github.com/tiagosiebler/coinbase-api) |
 
 ## Install
 
@@ -90,6 +90,7 @@ npm run smoke
 | `[SYMBOLS...]` | Base asset symbols to query (case-insensitive, deduplicated) | `BTC ETH SOL` |
 | `--exchanges <list>` | Comma-separated exchange IDs (`--exchanges=a,b` also supported) | All 10 exchanges |
 | `--json` | Print raw JSON output for scripts, pipelines, or AI agents | `false` |
+| `--basis` | Also fetch spot prices and show spot-perp basis per exchange (bps and simple annualised) | `false` |
 | `--watch <seconds>` | Refresh continuously every N seconds (minimum `5`) | Off |
 | `--timeout <ms>` | Per-exchange request timeout in milliseconds (minimum `500`) | `12000` |
 | `-v, --version` | Print the package version | - |
@@ -107,9 +108,38 @@ perp-funding-radar BTC ETH SOL --json | jq '.spreads | sort_by(-.aprSpreadPct)[]
 # Extract Hyperliquid vs Binance funding snapshots as compact JSON
 perp-funding-radar BTC ETH --exchanges=hyperliquid,binance --json | jq '.snapshots[] | {symbol, exchange, apr: .annualisedAprPct, mark: .markPrice}'
 
+# Spot-perp basis table, refreshed every 30 seconds
+perp-funding-radar BTC ETH --basis --watch 30
+
+# Basis rows as JSON
+perp-funding-radar BTC --basis --json | jq '.basis'
+
 # Continuous terminal watch every 30 seconds
 perp-funding-radar BTC ETH SOL --watch 30
 ```
+
+## Spot-perp basis (`--basis`)
+
+`--basis` adds a second table that compares each exchange's perpetual price with its own spot price for the same base asset:
+
+- `basisBps = (perpPrice - spotPrice) / spotPrice * 10000`. A positive value means the perpetual trades above spot on that venue.
+- `basisAnnualisedPct = basisBps / 10000 * 365 * 100`, a simple annualisation for comparing magnitudes. It ignores compounding, fees, borrow costs and time to any settlement, and it is not a forecast or a return estimate.
+
+Price sources:
+
+- Perpetual price: the venue mark price. OKX, KuCoin and HTX funding endpoints do not return a mark price, so the latest perpetual trade price is used instead. If only an index price is available, the row records `perpPriceSource: "index"`.
+- Spot price: the latest spot trade price on the same exchange. Quote currency is USDT on Binance, Bybit, OKX, Bitget, Gate.io, KuCoin and HTX, USD on Coinbase and Kraken, and USDC on Hyperliquid spot (BTC, ETH and SOL trade there as the UBTC, UETH and USOL unit tokens). Small differences between USD, USDT and USDC quotes are part of the basis figure.
+
+With `--json`, the output keeps the funding fields and adds `basis` rows. With `--watch`, both tables refresh together.
+
+## Funding interval normalisation
+
+Every snapshot reports the raw interval rate (`fundingRate`), the settlement interval (`intervalHours`), the same rate rescaled to 8 hours (`fundingRate8h`) and the annualised percentage (`annualisedAprPct`):
+
+- `fundingRate8h = fundingRate * (8 / intervalHours)`
+- `annualisedAprPct = fundingRate * (24 / intervalHours) * 365 * 100`
+
+This puts 1 hour venues (Hyperliquid, Kraken, Coinbase) and 8 hour venues on one scale. Cross-exchange APR spreads compare the highest and lowest annualised rate for each symbol.
 
 ## Programmatic TypeScript API
 
@@ -135,9 +165,15 @@ Exported symbols:
 - `ALL_EXCHANGES`: readonly array of all 10 supported `ExchangeId` values
 - `EXCHANGE_FETCHERS`: per-exchange fetcher map if you want to invoke a single venue directly
 - `DEFAULT_SYMBOLS`: `["BTC", "ETH", "SOL"]`
-- Types: `ExchangeId`, `FundingSnapshot`, `SymbolSpread`, `ExchangeError`, `RadarOptions`, `RadarResult`
+- `fetchBasis(options?: RadarOptions)`: funding result plus `basis` rows (same data as `--basis`)
+- `computeBasis(snapshots, spots)`: pure basis calculation
+- `toRate8h(rate, intervalHours)`: rescale an interval funding rate to 8 hours
+- `SPOT_FETCHERS`: per-exchange spot price fetchers
+- Types: `ExchangeId`, `FundingSnapshot`, `SymbolSpread`, `ExchangeError`, `RadarOptions`, `RadarResult`, `BasisRow`, `BasisResult`, `SpotPrice`
 
 ## Rate normalisation
+
+See also [Funding interval normalisation](#funding-interval-normalisation) for the 8 hour rescaled rate.
 
 Funding settlement intervals differ by venue (for example, 1h on Hyperliquid, Kraken Futures, and Coinbase Perpetuals versus 8h on most centralised perpetual venues). Every snapshot normalises the periodic rate to an annualised percentage for side-by-side comparison:
 

@@ -290,29 +290,51 @@ async function fetchHtx(symbols: string[]): Promise<FundingSnapshot[]> {
   return out;
 }
 
+interface CoinbasePerpProduct {
+  product_id: string;
+  price?: string;
+  is_disabled?: boolean;
+  trading_disabled?: boolean;
+  future_product_details?: {
+    contract_root_unit?: string;
+    group_description?: string;
+    funding_rate?: string;
+    funding_interval?: string;
+    index_price?: string;
+    perpetual_details?: { funding_rate?: string };
+  };
+}
+
+/**
+ * Coinbase perpetual-style futures are listed as "<CODE>-20DEC30-CDE" with
+ * contract_expiry_type EXPIRING, so match on the "Perp" group description.
+ * Funding now sits directly on future_product_details.
+ */
 async function fetchCoinbase(symbols: string[]): Promise<FundingSnapshot[]> {
   const client = new CBAdvancedTradeClient();
-  const res = await client.getPublicProducts({
-    product_type: "FUTURE",
-    contract_expiry_type: "PERPETUAL",
-  });
+  const res = await client.getPublicProducts({ product_type: "FUTURE" });
   const wanted = new Set(symbols.map(normalizeSymbol));
   const out: FundingSnapshot[] = [];
 
-  for (const p of res.products) {
-    if (p.is_disabled || p.trading_disabled || p.status !== "online") continue;
-    const baseSym = normalizeSymbol(p.base_currency_id || p.product_id.split("-")[0] || "");
-    if (!wanted.has(baseSym)) continue;
-    const rate = toNum(p.future_product_details?.perpetual_details?.funding_rate);
+  for (const p of res.products as unknown as CoinbasePerpProduct[]) {
+    const d = p.future_product_details;
+    if (!d || !/perp/i.test(d.group_description ?? "")) continue;
+    if (p.is_disabled || p.trading_disabled) continue;
+    const sym = (d.contract_root_unit ?? "").toUpperCase();
+    if (!wanted.has(sym)) continue;
+    const rate = toNum(d.funding_rate) ?? toNum(d.perpetual_details?.funding_rate);
     if (rate === undefined) continue;
+    const m = /^(\d+)s$/.exec(d.funding_interval ?? "");
+    const hours = m && Number(m[1]) > 0 ? Number(m[1]) / 3600 : 1;
     out.push({
       exchange: "coinbase",
-      symbol: baseSym,
+      symbol: sym,
       contract: p.product_id,
       fundingRate: rate,
-      intervalHours: 1,
-      annualisedAprPct: toAprPct(rate, 1),
+      intervalHours: hours,
+      annualisedAprPct: toAprPct(rate, hours),
       markPrice: toNum(p.price),
+      indexPrice: toNum(d.index_price),
     });
   }
   return out;
@@ -330,3 +352,30 @@ export const EXCHANGE_FETCHERS: Record<ExchangeId, ExchangeFetcher> = {
   htx: fetchHtx,
   coinbase: fetchCoinbase,
 };
+
+export async function enrichPerpPrices(snapshots: FundingSnapshot[]): Promise<void> {
+  const need = (ex: ExchangeId) => snapshots.some((s) => s.exchange === ex && s.markPrice === undefined);
+  const jobs: Promise<void>[] = [];
+  if (need("okx")) {
+    jobs.push((async () => {
+      const list = await new OkxRest().getTickers({ instType: "SWAP" });
+      const byId = new Map(list.map((t) => [t.instId, toNum(t.last)]));
+      for (const s of snapshots) if (s.exchange === "okx" && s.markPrice === undefined) s.markPrice = byId.get(s.contract);
+    })());
+  }
+  if (need("kucoin")) {
+    jobs.push((async () => {
+      const res = await new KucoinFutures().getTickers();
+      const byId = new Map(res.data.map((t) => [t.symbol, toNum(t.price)]));
+      for (const s of snapshots) if (s.exchange === "kucoin" && s.markPrice === undefined) s.markPrice = byId.get(s.contract);
+    })());
+  }
+  if (need("htx")) {
+    jobs.push((async () => {
+      const res = await new HtxFutures().getLinearSwapTickers({ business_type: "swap" });
+      const byId = new Map(res.ticks.map((t) => [t.contract_code, toNum(t.close)]));
+      for (const s of snapshots) if (s.exchange === "htx" && s.markPrice === undefined) s.markPrice = byId.get(s.contract);
+    })());
+  }
+  await Promise.allSettled(jobs);
+}

@@ -4,6 +4,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { ALL_EXCHANGES } from "./exchanges/index.js";
 import { DEFAULT_SYMBOLS, fetchFundingRadar } from "./radar.js";
+import { fetchBasis, type BasisRow } from "./basis.js";
+import type { FundingSnapshot } from "./types.js";
 import type { ExchangeId, RadarResult } from "./types.js";
 
 const require = createRequire(import.meta.url);
@@ -21,6 +23,7 @@ export interface CliOptions {
   symbols: string[];
   exchanges?: ExchangeId[];
   json: boolean;
+  basis: boolean;
   watchSec: number;
   timeoutMs: number;
   showHelp: boolean;
@@ -28,7 +31,7 @@ export interface CliOptions {
 }
 
 const HELP_TEXT = [
-  "perp-funding-radar - live perpetual futures funding rates across 10 crypto exchanges",
+  "perp-funding-radar - live perpetual funding rates and spot-perp basis across 10 crypto exchanges",
   "",
   "Usage:",
   "  perp-funding-radar [SYMBOLS...] [OPTIONS]",
@@ -37,6 +40,7 @@ const HELP_TEXT = [
   "  --exchanges <list>  Comma-separated exchanges (default: all 10)",
   `                      Available: ${ALL_EXCHANGES.join(", ")}`,
   "  --json              Print machine-readable JSON output (for scripts, jq, or agents)",
+  "  --basis             Also show spot-perp basis (perp mark vs spot price, bps and annualised)",
   "  --watch <seconds>   Refresh continuously every N seconds (minimum 5)",
   "  --timeout <ms>      Per-exchange request timeout in milliseconds (default: 12000)",
   "  -v, --version       Print version number",
@@ -70,6 +74,7 @@ export function parseArgs(argv: string[]): CliOptions {
   const symbols: string[] = [];
   let exchanges: ExchangeId[] | undefined;
   let json = false;
+  let basis = false;
   let watchSec = 0;
   let timeoutMs = 12_000;
   let showHelp = false;
@@ -83,6 +88,8 @@ export function parseArgs(argv: string[]): CliOptions {
       showVersion = true;
     } else if (arg === "--json") {
       json = true;
+    } else if (arg === "--basis") {
+      basis = true;
     } else if (arg.startsWith("--exchanges=")) {
       exchanges = parseExchangeList(arg.slice("--exchanges=".length));
     } else if (arg === "--exchanges") {
@@ -131,6 +138,7 @@ export function parseArgs(argv: string[]): CliOptions {
     symbols: symbols.length ? symbols : [...DEFAULT_SYMBOLS],
     exchanges,
     json,
+    basis,
     watchSec,
     timeoutMs,
     showHelp,
@@ -163,6 +171,7 @@ function printTable(result: RadarResult): void {
     pad("CONTRACT", 16),
     pad("INTERVAL", 9),
     pad("RATE", 12, true),
+    pad("8H RATE", 12, true),
     pad("APR", 11, true),
     pad("MARK", 12, true),
   ].join(" ");
@@ -177,6 +186,7 @@ function printTable(result: RadarResult): void {
         pad(s.contract, 16),
         pad(`${s.intervalHours}h`, 9),
         pad(formatPct(s.fundingRate * 100, 4), 12, true),
+        pad(formatPct((s.fundingRate8h ?? s.fundingRate) * 100, 4), 12, true),
         pad(formatPct(s.annualisedAprPct, 2), 11, true),
         pad(formatPrice(s.markPrice), 12, true),
       ].join(" ")
@@ -202,7 +212,59 @@ function printTable(result: RadarResult): void {
   }
 }
 
+
+function formatBps(n: number): string {
+  const sign = n >= 0 ? "+" : "";
+  return sign + n.toFixed(2);
+}
+
+function printBasis(rows: BasisRow[]): void {
+  console.log("");
+  console.log("Spot-perp basis (perp mark vs spot last price on the same exchange):");
+  console.log("");
+  const header = [
+    pad("SYMBOL", 8),
+    pad("EXCHANGE", 13),
+    pad("PERP", 13, true),
+    pad("SPOT PAIR", 12),
+    pad("SPOT", 13, true),
+    pad("BASIS BPS", 11, true),
+    pad("ANN BASIS", 11, true),
+  ].join(" ");
+  console.log(header);
+  console.log("-".repeat(header.length));
+  for (const b of rows) {
+    console.log(
+      [
+        pad(b.symbol, 8),
+        pad(b.exchange, 13),
+        pad(formatPrice(b.perpPrice), 13, true),
+        pad(b.spotPair, 12),
+        pad(formatPrice(b.spotPrice), 13, true),
+        pad(formatBps(b.basisBps), 11, true),
+        pad(formatPct(b.basisAnnualisedPct, 2), 11, true),
+      ].join(" ")
+    );
+  }
+  if (rows.length === 0) console.log("  No basis rows: no venue returned both a perp and a spot price.");
+}
+
 async function runOnce(opts: CliOptions): Promise<void> {
+  if (opts.basis) {
+    const result = await fetchBasis({
+      symbols: opts.symbols,
+      exchanges: opts.exchanges,
+      timeoutMs: opts.timeoutMs,
+    });
+    if (opts.json) {
+      const { funding, ...rest } = result;
+      console.log(JSON.stringify({ ...funding, ...rest }, null, 2));
+    } else {
+      printTable(result.funding);
+      printBasis(result.basis);
+    }
+    return;
+  }
   const result = await fetchFundingRadar({
     symbols: opts.symbols,
     exchanges: opts.exchanges,
