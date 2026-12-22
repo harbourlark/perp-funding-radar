@@ -37,15 +37,15 @@ No API keys are required. All requests use public market data endpoints through 
 | Exchange ID | Venue | Contract format | Interval | Siebly TypeScript SDK |
 | --- | --- | --- | --- | --- |
 | `hyperliquid` | Hyperliquid Perps | `BTC` | 1h | [`@siebly/hyperliquid-api`](https://github.com/sieblyio/hyperliquid-api) |
-| `binance` | Binance USD-M | `BTCUSDT` | 8h | [`binance`](https://github.com/tiagosiebler/binance) |
-| `bybit` | Bybit Linear | `BTCUSDT` | 8h | [`bybit-api`](https://github.com/tiagosiebler/bybit-api) |
-| `okx` | OKX Swap | `BTC-USDT-SWAP` | 8h | [`okx-api`](https://github.com/tiagosiebler/okx-api) |
-| `bitget` | Bitget USDT-M | `BTCUSDT` | 8h | [`bitget-api`](https://github.com/tiagosiebler/bitget-api) |
-| `gateio` | Gate.io USDT | `BTC_USDT` | 8h | [`gateio-api`](https://github.com/tiagosiebler/gateio-api) |
-| `kucoin` | KuCoin Futures | `XBTUSDTM` | 8h (dynamic) | [`kucoin-api`](https://github.com/tiagosiebler/kucoin-api) |
+| `binance` | Binance USD-M | `BTCUSDT` | 8h | [`binance`](https://github.com/sieblyio/binance) |
+| `bybit` | Bybit Linear | `BTCUSDT` | 8h | [`bybit-api`](https://github.com/sieblyio/bybit-api) |
+| `okx` | OKX Swap | `BTC-USDT-SWAP` | 8h | [`okx-api`](https://github.com/sieblyio/okx-api) |
+| `bitget` | Bitget USDT-M | `BTCUSDT` | 8h | [`bitget-api`](https://github.com/sieblyio/bitget-api) |
+| `gateio` | Gate.io USDT | `BTC_USDT` | 8h | [`gateio-api`](https://github.com/sieblyio/gateio-api) |
+| `kucoin` | KuCoin Futures | `XBTUSDTM` | 8h (dynamic) | [`kucoin-api`](https://github.com/sieblyio/kucoin-api) |
 | `kraken` | Kraken Futures | `PF_XBTUSD` | 1h | [`@siebly/kraken-api`](https://github.com/sieblyio/kraken-api) |
 | `htx` | HTX Linear Swap | `BTC-USDT` | 8h | [`@siebly/htx-api`](https://github.com/sieblyio/htx-api) |
-| `coinbase` | Coinbase perpetual-style futures | `BIP-20DEC30-CDE` | 1h | [`coinbase-api`](https://github.com/tiagosiebler/coinbase-api) |
+| `coinbase` | Coinbase perpetual-style futures | `BIP-20DEC30-CDE` | 1h | [`coinbase-api`](https://github.com/sieblyio/coinbase-api) |
 
 ## Install
 
