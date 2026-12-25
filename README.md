@@ -201,7 +201,8 @@ If you extend this project to read private positions or place orders through any
 
 Built with the typed TypeScript crypto exchange SDKs from [Siebly](https://siebly.com) ([siebly.io](https://siebly.io)):
 
-- Hyperliquid TypeScript SDK docs: [docs.siebly.com/hyperliquid/](https://docs.siebly.com/hyperliquid/)
+- [Hyperliquid TypeScript SDK docs](https://docs.siebly.com/hyperliquid/)
+- Video walkthrough: [Hyperliquid Funding Rate Bot in TypeScript: SDK Tutorial](https://youtu.be/4jxw8wyjiEI)
 - Full multi-exchange SDK documentation: [docs.siebly.com](https://docs.siebly.com/)
 - Related open-source tools built on Siebly SDKs:
   - [`hyperliquid-api-mcp`](https://github.com/harbourlark/hyperliquid-api-mcp) (MCP server for Hyperliquid)
