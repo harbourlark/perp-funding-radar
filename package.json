@@ -22,7 +22,8 @@
     "README.md",
     "LICENSE",
     "CHANGELOG.md",
-    "SECURITY.md"
+    "SECURITY.md",
+    "llms.txt"
   ],
   "scripts": {
     "build": "tsc",
@@ -57,7 +58,10 @@
     "kraken",
     "htx",
     "coinbase",
-    "siebly"
+    "siebly",
+    "bybit-api",
+    "okx-api",
+    "crypto-exchange-api-typescript"
   ],
   "engines": {
     "node": ">=20.0.0"
