@@ -1,4 +1,6 @@
 import { ALL_EXCHANGES, EXCHANGE_FETCHERS, enrichPerpPrices } from "./exchanges/index.js";
+import { formatError } from "./errors.js";
+import { normaliseSymbols } from "./symbols.js";
 import type {
   ExchangeError,
   ExchangeId,
@@ -28,14 +30,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
   });
 }
 
-function formatError(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === "object" && err !== null && "message" in err) {
-    return String((err as { message: unknown }).message);
-  }
-  return String(err);
-}
-
 export function toRate8h(rate: number, intervalHours: number): number {
   if (!(intervalHours > 0)) return rate;
   return Number((rate * (8 / intervalHours)).toFixed(10));
@@ -46,10 +40,8 @@ function dedupe<T>(items: readonly T[]): T[] {
 }
 
 export async function fetchFundingRadar(options: RadarOptions = {}): Promise<RadarResult> {
-  const rawSymbols = (options.symbols?.length ? options.symbols : DEFAULT_SYMBOLS)
-    .map((s) => s.trim().toUpperCase())
-    .filter((s) => s.length > 0);
-  const symbols = rawSymbols.length > 0 ? dedupe(rawSymbols) : [...DEFAULT_SYMBOLS];
+  const normalised = normaliseSymbols(options.symbols ?? []);
+  const symbols = normalised.length > 0 ? normalised : [...DEFAULT_SYMBOLS];
 
   const exchanges: ExchangeId[] = options.exchanges?.length
     ? dedupe(options.exchanges)
@@ -78,7 +70,8 @@ export async function fetchFundingRadar(options: RadarOptions = {}): Promise<Rad
     }
   });
 
-  await enrichPerpPrices(snapshots);
+  // Price enrichment is best effort and must not hold up the result past the timeout.
+  await withTimeout(enrichPerpPrices(snapshots), timeoutMs, "perp price lookup").catch(() => undefined);
 
   snapshots.sort((a, b) => {
     if (a.symbol !== b.symbol) return symbols.indexOf(a.symbol) - symbols.indexOf(b.symbol);

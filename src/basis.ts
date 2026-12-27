@@ -1,6 +1,7 @@
 import { ALL_EXCHANGES } from "./exchanges/index.js";
 import { SPOT_FETCHERS, type SpotPrice } from "./spot.js";
 import { fetchFundingRadar } from "./radar.js";
+import { formatError } from "./errors.js";
 import type { ExchangeError, ExchangeId, FundingSnapshot, RadarOptions } from "./types.js";
 
 export interface BasisRow {
@@ -80,7 +81,7 @@ export async function fetchBasis(options: RadarOptions = {}): Promise<BasisResul
   const errors: ExchangeError[] = [...radar.errors];
   settled.forEach((r, i) => {
     if (r.status === "fulfilled") spots.push(...r.value);
-    else errors.push({ exchange: exchanges[i]!, message: "spot: " + (r.reason instanceof Error ? r.reason.message : String(r.reason)) });
+    else errors.push({ exchange: exchanges[i]!, message: "spot: " + formatError(r.reason) });
   });
   const basis = computeBasis(radar.snapshots, spots);
   basis.sort((a, b) => radar.symbols.indexOf(a.symbol) - radar.symbols.indexOf(b.symbol) || b.basisBps - a.basisBps);

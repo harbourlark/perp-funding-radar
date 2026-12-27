@@ -16,14 +16,14 @@ No API keys are required. All requests use public market data endpoints through 
   perp-funding-radar BTC ETH SOL [--exchanges=...] [--json] [--watch=30]
                                 |
                                 v
-               fetchFundingRadar() (Promise.allSettled + timeout)
+        normalise symbols -> fetchFundingRadar() (Promise.allSettled + timeout)
        +------------+-----------+-----------+------------+-----------+
        |            |           |           |            |           |
   Hyperliquid    Binance      Bybit        OKX        Bitget     (+ Gate.io,
-  (1h rate)     (8h rate)   (8h rate)   (8h rate)   (8h rate)     KuCoin,
-       |            |           |           |            |        Kraken 1h,
-       +------------+-----------+-----------+------------+        HTX 8h,
-                                |                                 Coinbase 1h)
+  (1h rate)    (contract    (contract    (contract    (contract    KuCoin,
+       |        interval)    interval)    interval)    interval)   Kraken 1h,
+       +------------+-----------+-----------+------------+         HTX, Coinbase 1h)
+                                |
                                 v
          Normalise funding interval -> annualised APR (%) + cross-exchange spreads
                                 |
@@ -34,18 +34,20 @@ No API keys are required. All requests use public market data endpoints through 
 
 ## Supported exchanges (all 10 active Siebly SDKs)
 
-| Exchange ID | Venue | Contract format | Interval | Siebly TypeScript SDK |
-| --- | --- | --- | --- | --- |
-| `hyperliquid` | Hyperliquid Perps | `BTC` | 1h | [`@siebly/hyperliquid-api`](https://github.com/sieblyio/hyperliquid-api) |
-| `binance` | Binance USD-M | `BTCUSDT` | 8h | [`binance`](https://github.com/sieblyio/binance) |
-| `bybit` | Bybit Linear | `BTCUSDT` | 8h | [`bybit-api`](https://github.com/sieblyio/bybit-api) |
-| `okx` | OKX Swap | `BTC-USDT-SWAP` | 8h | [`okx-api`](https://github.com/sieblyio/okx-api) |
-| `bitget` | Bitget USDT-M | `BTCUSDT` | 8h | [`bitget-api`](https://github.com/sieblyio/bitget-api) |
-| `gateio` | Gate.io USDT | `BTC_USDT` | 8h | [`gateio-api`](https://github.com/sieblyio/gateio-api) |
-| `kucoin` | KuCoin Futures | `XBTUSDTM` | 8h (dynamic) | [`kucoin-api`](https://github.com/sieblyio/kucoin-api) |
-| `kraken` | Kraken Futures | `PF_XBTUSD` | 1h | [`@siebly/kraken-api`](https://github.com/sieblyio/kraken-api) |
-| `htx` | HTX Linear Swap | `BTC-USDT` | 8h | [`@siebly/htx-api`](https://github.com/sieblyio/htx-api) |
-| `coinbase` | Coinbase perpetual-style futures | `BIP-20DEC30-CDE` | 1h | [`coinbase-api`](https://github.com/sieblyio/coinbase-api) |
+| Exchange ID | Venue | Contract format | Funding interval | Interval source | Siebly TypeScript SDK |
+| --- | --- | --- | --- | --- | --- |
+| `hyperliquid` | Hyperliquid perps, including HIP-3 DEX markets | `BTC`, `kPEPE`, `xyz:TSLA` | 1h | Fixed | [`@siebly/hyperliquid-api`](https://github.com/sieblyio/hyperliquid-api) |
+| `binance` | Binance USD-M | `BTCUSDT` | 8h, 4h or 1h per contract | Funding interval adjustments endpoint | [`binance`](https://github.com/sieblyio/binance) |
+| `bybit` | Bybit linear | `BTCUSDT` | 8h, 4h or 1h per contract | `fundingIntervalHour` on the ticker | [`bybit-api`](https://github.com/sieblyio/bybit-api) |
+| `okx` | OKX swap | `BTC-USDT-SWAP` | 8h, 4h, 2h or 1h per contract | Gap between `fundingTime` and `nextFundingTime` | [`okx-api`](https://github.com/sieblyio/okx-api) |
+| `bitget` | Bitget USDT-M | `BTCUSDT` | 8h, 4h or 1h per contract | `fundInterval` in the contract config | [`bitget-api`](https://github.com/sieblyio/bitget-api) |
+| `gateio` | Gate.io USDT settled | `BTC_USDT` | 8h, 4h or 1h per contract | `funding_interval` (seconds) in the contract list | [`gateio-api`](https://github.com/sieblyio/gateio-api) |
+| `kucoin` | KuCoin Futures | `XBTUSDTM` | 8h, 4h or 1h per contract | `granularity` (milliseconds) on the funding rate | [`kucoin-api`](https://github.com/sieblyio/kucoin-api) |
+| `kraken` | Kraken Futures | `PF_XBTUSD` | 1h | Fixed | [`@siebly/kraken-api`](https://github.com/sieblyio/kraken-api) |
+| `htx` | HTX linear swap | `BTC-USDT` | 8h, 4h or 1h per contract | `settlement_period` (hours) in the contract info | [`@siebly/htx-api`](https://github.com/sieblyio/htx-api) |
+| `coinbase` | Coinbase perpetual-style futures | `BIP-20DEC30-CDE` | 1h | `funding_interval` on the product | [`coinbase-api`](https://github.com/sieblyio/coinbase-api) |
+
+Only USDT margined perpetuals are read on Binance, Bybit, OKX, Bitget, Gate.io, KuCoin and HTX. Kraken uses the USD margined `PF_` perpetuals.
 
 ## Install
 
@@ -88,7 +90,7 @@ npm run smoke
 
 | Option | Description | Default |
 | --- | --- | --- |
-| `[SYMBOLS...]` | Base asset symbols to query (case-insensitive, deduplicated) | `BTC ETH SOL` |
+| `[SYMBOLS...]` | Base assets (`BTC`), contract names (`BTCUSDT`, `BTC-USDT-SWAP`, `PF_XBTUSD`), comma lists (`BTC,ETH`) or Hyperliquid HIP-3 markets (`xyz:TSLA`); case-insensitive, deduplicated | `BTC ETH SOL` |
 | `--exchanges <list>` | Comma-separated exchange IDs (`--exchanges=a,b` also supported) | All 10 exchanges |
 | `--json` | Print raw JSON output for scripts, pipelines, or AI agents | `false` |
 | `--basis` | Also fetch spot prices and show spot-perp basis per exchange (bps and simple annualised) | `false` |
@@ -119,17 +121,297 @@ perp-funding-radar BTC --basis --json | jq '.basis'
 perp-funding-radar BTC ETH SOL --watch 30
 ```
 
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Finished. Venues that failed are listed under `Skipped / unavailable venues` (or in `errors` with `--json`), and the other venues are still shown. |
+| `1` | Unexpected failure outside the per-venue error handling. |
+| `2` | Usage error: unknown flag, unknown exchange ID, or an invalid `--watch` or `--timeout` value. |
+
+## Symbols
+
+Symbols are reduced to the upper-case base asset before any venue is queried, in both the CLI and `fetchFundingRadar()`:
+
+- Contract names are accepted: `BTCUSDT`, `BTC-USDT`, `BTC_USDT`, `BTC/USDT`, `BTC-USDT-SWAP`, `XBTUSDTM` and `PF_XBTUSD` all become `BTC`.
+- `XBT` becomes `BTC`, because Kraken and KuCoin use XBT for Bitcoin.
+- Comma-separated lists work as one argument: `BTC,ETH,SOL`.
+- Duplicates are removed after normalisation, so `BTC BTCUSDT` queries BTC once.
+
+Hyperliquid names are resolved with the SDK `nameToCoin()`:
+
+- Case-insensitive `k` names: `kPEPE`, `KPEPE` and `kpepe` all resolve to `kPEPE`.
+- `1000PEPE` (the Binance and Bybit contract name) also resolves to Hyperliquid `kPEPE`, because both quote 1000 tokens. Plain `PEPE` is not mapped to `kPEPE`, because most venues quote PEPE per token.
+- HIP-3 markets on separate Hyperliquid perp DEXs use the `dex:COIN` form, for example `xyz:TSLA` or `XYZ:GOLD`. Only Hyperliquid lists these markets.
+- Delisted Hyperliquid markets (for example `MATIC`) are skipped instead of being shown with a zero funding rate.
+- A spot pair such as `HYPE/USDC` is read as its base asset `HYPE`, and the perpetual funding for `HYPE` is shown.
+
+## Example output
+
+Captured from the public read-only mainnet endpoints on 27 Dec 2026 at about 16:55 UK.
+
+Default run (`perp-funding-radar BTC ETH SOL`):
+
+```text
+Perp Funding Radar (2026-12-27T16:54:55.111Z)
+
+SYMBOL    EXCHANGE      CONTRACT          INTERVAL          RATE      8H RATE         APR          MARK
+-------------------------------------------------------------------------------------------------------
+BTC       hyperliquid   BTC               1h            +0.0013%     +0.0100%     +10.95%      49887.00
+BTC       kucoin        XBTUSDTM          8h            +0.0100%     +0.0100%     +10.95%      49920.20
+BTC       coinbase      BIP-20DEC30-CDE   1h            +0.0007%     +0.0056%      +6.13%      49900.00
+BTC       bybit         BTCUSDT           8h            +0.0044%     +0.0044%      +4.82%      49883.70
+BTC       binance       BTCUSDT           8h            +0.0007%     +0.0007%      +0.79%      49883.00
+BTC       gateio        BTC_USDT          8h            +0.0004%     +0.0004%      +0.49%      49882.70
+BTC       htx           BTC-USDT          8h            -0.0003%     -0.0003%      -0.36%      49873.80
+BTC       bitget        BTCUSDT           8h            -0.0016%     -0.0016%      -1.75%      49882.70
+BTC       okx           BTC-USDT-SWAP     8h            -0.0022%     -0.0022%      -2.38%      49880.40
+BTC       kraken        PF_XBTUSD         1h            -0.0012%     -0.0099%     -10.79%      49869.57
+ETH       coinbase      ETP-20DEC30-CDE   1h            +0.0015%     +0.0120%     +13.14%       1594.50
+ETH       kucoin        ETHUSDTM          8h            +0.0100%     +0.0100%     +10.95%       1595.72
+ETH       bybit         ETHUSDT           8h            +0.0074%     +0.0074%      +8.05%       1595.20
+ETH       hyperliquid   ETH               1h            +0.0006%     +0.0047%      +5.17%       1595.10
+ETH       binance       ETHUSDT           8h            +0.0037%     +0.0037%      +4.05%       1595.15
+ETH       gateio        ETH_USDT          8h            +0.0027%     +0.0027%      +2.90%       1595.14
+ETH       bitget        ETHUSDT           8h            +0.0008%     +0.0008%      +0.88%       1595.06
+ETH       okx           ETH-USDT-SWAP     8h            +0.0003%     +0.0003%      +0.35%       1594.98
+ETH       kraken        PF_ETHUSD         1h            -0.0014%     -0.0110%     -12.09%       1594.48
+ETH       htx           ETH-USDT          8h            -0.0288%     -0.0288%     -31.57%       1594.82
+SOL       kraken        PF_SOLUSD         1h            +0.0020%     +0.0157%     +17.22%       60.5805
+SOL       kucoin        SOLUSDTM          8h            +0.0100%     +0.0100%     +10.95%       60.6010
+SOL       htx           SOL-USDT          8h            +0.0100%     +0.0100%     +10.95%       60.6219
+SOL       hyperliquid   SOL               1h            +0.0010%     +0.0079%      +8.62%       60.5880
+SOL       coinbase      SLP-20DEC30-CDE   1h            +0.0009%     +0.0072%      +7.88%       60.5600
+SOL       gateio        SOL_USDT          8h            +0.0047%     +0.0047%      +5.12%       60.5800
+SOL       bybit         SOLUSDT           8h            +0.0044%     +0.0044%      +4.79%       60.5900
+SOL       binance       SOLUSDT           8h            +0.0034%     +0.0034%      +3.71%       60.5900
+SOL       bitget        SOLUSDT           8h            +0.0023%     +0.0023%      +2.52%       60.5870
+SOL       okx           SOL-USDT-SWAP     8h            +0.0022%     +0.0022%      +2.36%       60.5900
+
+Cross-exchange APR spreads:
+  BTC    21.74% APR spread (high: hyperliquid +10.95%, low: kraken -10.79%)
+  ETH    44.71% APR spread (high: coinbase +13.14%, low: htx -31.57%)
+  SOL    14.86% APR spread (high: kraken +17.22%, low: okx +2.36%)
+```
+
+Different funding intervals per contract (`perp-funding-radar GTC FLOW --exchanges=binance,bybit,okx,bitget,gateio,kucoin,htx,kraken`). GTC and FLOW settle every 4h on several venues, so their 4h `RATE` is doubled in `8H RATE`:
+
+```text
+Perp Funding Radar (2026-12-27T16:55:00.804Z)
+
+SYMBOL    EXCHANGE      CONTRACT          INTERVAL          RATE      8H RATE         APR          MARK
+-------------------------------------------------------------------------------------------------------
+GTC       binance       GTCUSDT           4h            +0.0050%     +0.0100%     +10.95%      0.099420
+GTC       kucoin        GTCUSDTM          4h            +0.0050%     +0.0100%     +10.95%      0.098700
+FLOW      kraken        PF_FLOWUSD        1h            +0.0092%     +0.0736%     +80.55%      0.012325
+FLOW      binance       FLOWUSDT          4h            +0.0050%     +0.0100%     +10.95%      0.012314
+FLOW      bybit         FLOWUSDT          8h            +0.0100%     +0.0100%     +10.95%      0.012350
+FLOW      okx           FLOW-USDT-SWAP    4h            +0.0050%     +0.0100%     +10.95%      0.012320
+FLOW      kucoin        FLOWUSDTM         4h            +0.0050%     +0.0100%     +10.95%      0.012320
+FLOW      gateio        FLOW_USDT         8h            +0.0046%     +0.0046%      +5.06%      0.012310
+
+Cross-exchange APR spreads:
+  GTC    0.00% APR spread (high: binance +10.95%, low: kucoin +10.95%)
+  FLOW   75.49% APR spread (high: kraken +80.55%, low: gateio +5.06%)
+```
+
+Contract names and Hyperliquid names (`perp-funding-radar BTCUSDT xyz:TSLA kPEPE`):
+
+```text
+Perp Funding Radar (2026-12-27T16:55:03.579Z)
+
+SYMBOL    EXCHANGE      CONTRACT          INTERVAL          RATE      8H RATE         APR          MARK
+-------------------------------------------------------------------------------------------------------
+BTC       hyperliquid   BTC               1h            +0.0013%     +0.0100%     +10.95%      49887.00
+BTC       kucoin        XBTUSDTM          8h            +0.0100%     +0.0100%     +10.95%      49920.20
+BTC       coinbase      BIP-20DEC30-CDE   1h            +0.0007%     +0.0056%      +6.13%      49900.00
+BTC       bybit         BTCUSDT           8h            +0.0044%     +0.0044%      +4.82%      49883.65
+BTC       binance       BTCUSDT           8h            +0.0007%     +0.0007%      +0.79%      49882.50
+BTC       gateio        BTC_USDT          8h            +0.0005%     +0.0005%      +0.59%      49882.70
+BTC       htx           BTC-USDT          8h            -0.0003%     -0.0003%      -0.36%      49873.80
+BTC       bitget        BTCUSDT           8h            -0.0016%     -0.0016%      -1.75%      49881.50
+BTC       okx           BTC-USDT-SWAP     8h            -0.0022%     -0.0022%      -2.38%      49883.70
+BTC       kraken        PF_XBTUSD         1h            -0.0012%     -0.0099%     -10.79%      49869.68
+xyz:TSLA  hyperliquid   xyz:TSLA          1h            +0.0006%     +0.0050%      +5.48%        392.63
+KPEPE     hyperliquid   kPEPE             1h            -0.0067%     -0.0537%     -58.80%     0.0038000
+
+Cross-exchange APR spreads:
+  BTC    21.74% APR spread (high: hyperliquid +10.95%, low: kraken -10.79%)
+```
+
+Spot-perp basis (`perp-funding-radar BTC --basis`):
+
+```text
+Perp Funding Radar (2026-12-27T16:54:57.728Z)
+
+SYMBOL    EXCHANGE      CONTRACT          INTERVAL          RATE      8H RATE         APR          MARK
+-------------------------------------------------------------------------------------------------------
+BTC       hyperliquid   BTC               1h            +0.0013%     +0.0100%     +10.95%      49887.00
+BTC       kucoin        XBTUSDTM          8h            +0.0100%     +0.0100%     +10.95%      49920.20
+BTC       coinbase      BIP-20DEC30-CDE   1h            +0.0007%     +0.0056%      +6.13%      49900.00
+BTC       bybit         BTCUSDT           8h            +0.0044%     +0.0044%      +4.82%      49883.73
+BTC       binance       BTCUSDT           8h            +0.0007%     +0.0007%      +0.79%      49882.90
+BTC       gateio        BTC_USDT          8h            +0.0004%     +0.0004%      +0.49%      49882.70
+BTC       htx           BTC-USDT          8h            -0.0003%     -0.0003%      -0.36%      49873.80
+BTC       bitget        BTCUSDT           8h            -0.0016%     -0.0016%      -1.75%      49882.00
+BTC       okx           BTC-USDT-SWAP     8h            -0.0022%     -0.0022%      -2.38%      49880.40
+BTC       kraken        PF_XBTUSD         1h            -0.0012%     -0.0099%     -10.79%      49869.17
+
+Cross-exchange APR spreads:
+  BTC    21.74% APR spread (high: hyperliquid +10.95%, low: kraken -10.79%)
+
+Spot-perp basis (perp mark vs spot last price on the same exchange):
+
+SYMBOL    EXCHANGE                PERP SPOT PAIR               SPOT   BASIS BPS   ANN BASIS
+-------------------------------------------------------------------------------------------
+BTC       coinbase            49900.00 BTC-USD             49874.37       +5.14     +18.76%
+BTC       kucoin              49920.20 BTC-USDT            49908.80       +2.28      +8.34%
+BTC       htx                 49873.80 BTCUSDT             49863.90       +1.99      +7.25%
+BTC       kraken              49869.17 XXBTZUSD            49869.40       -0.05      -0.17%
+BTC       hyperliquid         49887.00 @142                49887.50       -0.10      -0.37%
+BTC       binance             49882.90 BTCUSDT             49905.38       -4.50     -16.44%
+BTC       bitget              49882.00 BTCUSDT             49906.30       -4.87     -17.77%
+BTC       okx                 49880.40 BTC-USDT            49904.70       -4.87     -17.77%
+BTC       bybit               49883.73 BTCUSDT             49908.20       -4.90     -17.90%
+BTC       gateio              49882.70 BTC_USDT            49910.30       -5.53     -20.18%
+```
+
+JSON (`perp-funding-radar BTC --json --exchanges=hyperliquid,binance`):
+
+```json
+{
+  "fetchedAt": "2026-12-27T16:55:05.642Z",
+  "symbols": [
+    "BTC"
+  ],
+  "snapshots": [
+    {
+      "exchange": "hyperliquid",
+      "symbol": "BTC",
+      "contract": "BTC",
+      "fundingRate": 0.0000125,
+      "intervalHours": 1,
+      "annualisedAprPct": 10.950000000000001,
+      "markPrice": 49887,
+      "indexPrice": 49906.8,
+      "fundingRate8h": 0.0001
+    },
+    {
+      "exchange": "binance",
+      "symbol": "BTC",
+      "contract": "BTCUSDT",
+      "fundingRate": 0.00000723,
+      "intervalHours": 8,
+      "annualisedAprPct": 0.791685,
+      "markPrice": 49891.1,
+      "indexPrice": 49908.74891304,
+      "nextFundingTime": 1798416000000,
+      "fundingRate8h": 0.00000723
+    }
+  ],
+  "spreads": [
+    {
+      "symbol": "BTC",
+      "highest": {
+        "exchange": "hyperliquid",
+        "symbol": "BTC",
+        "contract": "BTC",
+        "fundingRate": 0.0000125,
+        "intervalHours": 1,
+        "annualisedAprPct": 10.950000000000001,
+        "markPrice": 49887,
+        "indexPrice": 49906.8,
+        "fundingRate8h": 0.0001
+      },
+      "lowest": {
+        "exchange": "binance",
+        "symbol": "BTC",
+        "contract": "BTCUSDT",
+        "fundingRate": 0.00000723,
+        "intervalHours": 8,
+        "annualisedAprPct": 0.791685,
+        "markPrice": 49891.1,
+        "indexPrice": 49908.74891304,
+        "nextFundingTime": 1798416000000,
+        "fundingRate8h": 0.00000723
+      },
+      "aprSpreadPct": 10.158315000000002
+    }
+  ],
+  "errors": []
+}
+```
+
+A venue that exceeds the timeout is listed separately and the others still print (`perp-funding-radar BTC --timeout 500`):
+
+```text
+Perp Funding Radar (2026-12-27T16:55:06.743Z)
+
+SYMBOL    EXCHANGE      CONTRACT          INTERVAL          RATE      8H RATE         APR          MARK
+-------------------------------------------------------------------------------------------------------
+BTC       kucoin        XBTUSDTM          8h            +0.0100%     +0.0100%     +10.95%      49920.20
+BTC       coinbase      BIP-20DEC30-CDE   1h            +0.0007%     +0.0056%      +6.13%      49900.00
+BTC       bitget        BTCUSDT           8h            -0.0016%     -0.0016%      -1.75%      49888.40
+BTC       okx           BTC-USDT-SWAP     8h            -0.0021%     -0.0021%      -2.34%      49887.50
+BTC       kraken        PF_XBTUSD         1h            -0.0012%     -0.0099%     -10.79%      49876.05
+
+Cross-exchange APR spreads:
+  BTC    21.74% APR spread (high: kucoin +10.95%, low: kraken -10.79%)
+
+Skipped / unavailable venues:
+  hyperliquid: hyperliquid timed out after 500ms
+  binance: binance timed out after 500ms
+  bybit: bybit timed out after 500ms
+  gateio: gateio timed out after 500ms
+  htx: htx timed out after 500ms
+```
+
+## Output fields
+
+Terminal table:
+
+| Column | Meaning |
+| --- | --- |
+| `SYMBOL` | Normalised base asset, or HIP-3 `dex:COIN` name. |
+| `EXCHANGE` | Exchange ID. |
+| `CONTRACT` | Venue contract or coin name, for example `XBTUSDTM`, `PF_XBTUSD` or `kPEPE`. |
+| `INTERVAL` | Funding settlement interval of that contract in hours. |
+| `RATE` | Funding rate for one settlement interval, as a percentage. |
+| `8H RATE` | The same rate rescaled to 8 hours. |
+| `APR` | The same rate annualised (simple, 365 days), as a percentage. |
+| `MARK` | Perpetual mark price. For OKX, KuCoin and HTX this is the latest perpetual trade price, because their funding endpoints do not return a mark price. |
+
+JSON (`--json`):
+
+| Field | Meaning |
+| --- | --- |
+| `fetchedAt` | ISO 8601 time of the request. |
+| `symbols` | Normalised symbols in request order. |
+| `snapshots[]` | One row per symbol and venue. |
+| `snapshots[].fundingRate` | Interval funding rate as a decimal (`0.0001` = 0.01%). |
+| `snapshots[].intervalHours` | Settlement interval in hours. |
+| `snapshots[].fundingRate8h` | `fundingRate * (8 / intervalHours)`. |
+| `snapshots[].annualisedAprPct` | `fundingRate * (24 / intervalHours) * 365 * 100`. |
+| `snapshots[].markPrice`, `indexPrice` | Perpetual mark (or last trade) and index price, when the venue returns them. |
+| `snapshots[].nextFundingTime` | Next funding time in milliseconds, when the venue returns it (Binance, Bybit, OKX, KuCoin, HTX). |
+| `spreads[]` | For each symbol with at least two venues: `highest` and `lowest` snapshots by annualised rate, and `aprSpreadPct`, the difference in percentage points. |
+| `errors[]` | `{ exchange, message }` for each venue that failed or timed out. With `--basis`, spot failures are prefixed with `spot:`. |
+| `basis[]` | Only with `--basis`: see below. |
+
+Basis rows (`basis[]` and the basis table): `exchange`, `symbol`, `contract`, `perpPrice`, `perpPriceSource` (`mark` or `index`), `spotPair`, `spotPrice`, `spotQuote`, `basisBps` and `basisAnnualisedPct`.
+
 ## Spot-perp basis (`--basis`)
 
 `--basis` adds a second table that compares each exchange's perpetual price with its own spot price for the same base asset:
 
 - `basisBps = (perpPrice - spotPrice) / spotPrice * 10000`. A positive value means the perpetual trades above spot on that venue.
-- `basisAnnualisedPct = basisBps / 10000 * 365 * 100`, a simple annualisation for comparing magnitudes. It ignores compounding, fees, borrow costs and time to any settlement, and it is not a forecast or a return estimate.
+- `basisAnnualisedPct = basisBps / 10000 * 365 * 100`, a simple annualisation for comparing magnitudes. It ignores compounding, trading costs, borrow costs and time to any settlement, and it is not a forecast or a return estimate.
 
 Price sources:
 
 - Perpetual price: the venue mark price. OKX, KuCoin and HTX funding endpoints do not return a mark price, so the latest perpetual trade price is used instead. If only an index price is available, the row records `perpPriceSource: "index"`.
 - Spot price: the latest spot trade price on the same exchange. Quote currency is USDT on Binance, Bybit, OKX, Bitget, Gate.io, KuCoin and HTX, USD on Coinbase and Kraken, and USDC on Hyperliquid spot (BTC, ETH and SOL trade there as the UBTC, UETH and USOL unit tokens). Small differences between USD, USDT and USDC quotes are part of the basis figure.
+- Coinbase perpetual-style contracts named `1000PEPE` and `1000SHIB` quote 1000 tokens, so their prices are divided by 1000 before they are shown or compared with spot.
 
 With `--json`, the output keeps the funding fields and adds `basis` rows. With `--watch`, both tables refresh together.
 
@@ -140,7 +422,22 @@ Every snapshot reports the raw interval rate (`fundingRate`), the settlement int
 - `fundingRate8h = fundingRate * (8 / intervalHours)`
 - `annualisedAprPct = fundingRate * (24 / intervalHours) * 365 * 100`
 
-This puts 1 hour venues (Hyperliquid, Kraken, Coinbase) and 8 hour venues on one scale. Cross-exchange APR spreads compare the highest and lowest annualised rate for each symbol.
+This puts 1 hour venues (Hyperliquid, Kraken, Coinbase) and venues with 8 hour funding on one scale, and it also handles contracts that settle every 4 hours or 2 hours.
+
+Per exchange:
+
+- **Hyperliquid**: funding is paid every hour, including HIP-3 markets. The rate from `metaAndAssetCtxs` is the hourly rate.
+- **Binance USD-M**: 8h by default, but many contracts use 4h or 1h. The funding interval adjustments endpoint lists the contracts that differ from 8h.
+- **Bybit linear**: `fundingIntervalHour` on each ticker gives the interval.
+- **OKX swap**: the interval is the time between `fundingTime` and `nextFundingTime`.
+- **Bitget USDT-M**: `fundInterval` in the contract configuration, in hours.
+- **Gate.io**: `funding_interval` in the contract list, in seconds.
+- **KuCoin Futures**: `granularity` on the current funding rate, in milliseconds.
+- **Kraken Futures**: hourly. The ticker `fundingRate` is an absolute amount per contract, so it is divided by the mark price to get the relative rate.
+- **HTX linear swap**: `settlement_period` in the contract info, in hours.
+- **Coinbase perpetual-style futures**: `funding_interval` on the product, currently `3600s`.
+
+If an interval lookup fails, the venue falls back to 8h (1h for Coinbase) rather than dropping the venue. Cross-exchange APR spreads compare the highest and lowest annualised rate for each symbol.
 
 ## Programmatic TypeScript API
 
@@ -172,16 +469,6 @@ Exported symbols:
 - `SPOT_FETCHERS`: per-exchange spot price fetchers
 - Types: `ExchangeId`, `FundingSnapshot`, `SymbolSpread`, `ExchangeError`, `RadarOptions`, `RadarResult`, `BasisRow`, `BasisResult`, `SpotPrice`
 
-## Rate normalisation
-
-See also [Funding interval normalisation](#funding-interval-normalisation) for the 8 hour rescaled rate.
-
-Funding settlement intervals differ by venue (for example, 1h on Hyperliquid, Kraken Futures, and Coinbase Perpetuals versus 8h on most centralised perpetual venues). Every snapshot normalises the periodic rate to an annualised percentage for side-by-side comparison:
-
-```text
-annualisedAprPct = fundingRate * (24 / intervalHours) * 365 * 100
-```
-
 ## Security and API keys
 
 `perp-funding-radar` reads public market data only and never asks for API keys, private keys, or wallet credentials.
@@ -193,8 +480,10 @@ If you extend this project to read private positions or place orders through any
 
 ## Troubleshooting
 
-- **A venue returns 0 rows or appears under `Skipped / unavailable venues`**: Some exchanges geo-restrict perpetual futures endpoints by IP region (for example, Coinbase perpetuals are only returned in eligible jurisdictions). Other exchanges still complete normally because every venue is isolated via `Promise.allSettled`.
-- **Slow networks or timeouts**: Raise the per-exchange timeout with `--timeout 20000` (or `timeoutMs: 20_000` in TypeScript).
+- **A venue returns 0 rows or appears under `Skipped / unavailable venues`**: Some exchanges geo-restrict perpetual futures endpoints by IP region (for example, Coinbase perpetuals are only returned in eligible jurisdictions). Other exchanges still complete normally because every venue is isolated via `Promise.allSettled`. Venue errors show the exchange message (for example an OKX `msg` or KuCoin `body.msg`) rather than `[object Object]`.
+- **`No funding data for: XYZ`**: No selected venue lists a USDT perpetual for that base asset, the market is delisted, or the name is a spot pair. Check the venue contract name, for example `1000PEPE` on Binance and Bybit or `kPEPE` on Hyperliquid.
+- **A HIP-3 market returns nothing**: Use the `dex:COIN` form, for example `xyz:TSLA`. HIP-3 markets exist only on Hyperliquid.
+- **Slow networks or timeouts**: Raise the per-exchange timeout with `--timeout 20000` or `--timeout=20000` (or `timeoutMs: 20_000` in TypeScript). The timeout also bounds the extra price lookups for OKX, KuCoin and HTX.
 - **Invalid flag or exchange typo**: The CLI exits with status code `2` and prints the available exchange IDs so scripts fail fast instead of silently dropping a venue.
 
 ## Siebly ecosystem and related tools

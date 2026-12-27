@@ -7,6 +7,8 @@ import { DEFAULT_SYMBOLS, fetchFundingRadar } from "./radar.js";
 import { fetchBasis, type BasisRow } from "./basis.js";
 import type { FundingSnapshot } from "./types.js";
 import type { ExchangeId, RadarResult } from "./types.js";
+import { normaliseSymbols } from "./symbols.js";
+import { formatError } from "./errors.js";
 
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json") as { version?: string };
@@ -71,7 +73,7 @@ function parseExchangeList(rawValue: string): ExchangeId[] {
 }
 
 export function parseArgs(argv: string[]): CliOptions {
-  const symbols: string[] = [];
+  const rawSymbols: string[] = [];
   let exchanges: ExchangeId[] | undefined;
   let json = false;
   let basis = false;
@@ -127,15 +129,13 @@ export function parseArgs(argv: string[]): CliOptions {
     } else if (arg.startsWith("-")) {
       throw new UsageError(`Unknown option: ${arg}. Run with --help for usage.`);
     } else {
-      const sym = arg.trim().toUpperCase();
-      if (sym.length > 0 && !symbols.includes(sym)) {
-        symbols.push(sym);
-      }
+      // Base assets, contract names (BTCUSDT, BTC-USDT-SWAP, PF_XBTUSD) and comma lists.
+      rawSymbols.push(arg);
     }
   }
 
   return {
-    symbols: symbols.length ? symbols : [...DEFAULT_SYMBOLS],
+    symbols: normaliseSymbols(rawSymbols).length ? normaliseSymbols(rawSymbols) : [...DEFAULT_SYMBOLS],
     exchanges,
     json,
     basis,
@@ -158,22 +158,31 @@ function formatPct(n: number, decimals = 4): string {
 
 function formatPrice(n?: number): string {
   if (n === undefined) return "-";
-  return n >= 100 ? n.toFixed(2) : n.toFixed(4);
+  const abs = Math.abs(n);
+  if (abs >= 100) return n.toFixed(2);
+  if (abs >= 1) return n.toFixed(4);
+  if (abs === 0) return "0";
+  // Small unit prices (PEPE, kPEPE) need more decimals than 4.
+  const decimals = Math.min(12, Math.max(4, 4 - Math.floor(Math.log10(abs))));
+  return n.toFixed(decimals);
 }
 
 function printTable(result: RadarResult): void {
   console.log(`Perp Funding Radar (${result.fetchedAt})`);
   console.log("");
 
+  const symW = Math.max(8, ...result.snapshots.map((s) => s.symbol.length)) + 1;
+  const conW = Math.max(16, ...result.snapshots.map((s) => s.contract.length)) + 1;
+  const markW = Math.max(12, ...result.snapshots.map((s) => formatPrice(s.markPrice).length)) + 1;
   const header = [
-    pad("SYMBOL", 8),
+    pad("SYMBOL", symW),
     pad("EXCHANGE", 13),
-    pad("CONTRACT", 16),
+    pad("CONTRACT", conW),
     pad("INTERVAL", 9),
     pad("RATE", 12, true),
     pad("8H RATE", 12, true),
     pad("APR", 11, true),
-    pad("MARK", 12, true),
+    pad("MARK", markW, true),
   ].join(" ");
   console.log(header);
   console.log("-".repeat(header.length));
@@ -181,14 +190,14 @@ function printTable(result: RadarResult): void {
   for (const s of result.snapshots) {
     console.log(
       [
-        pad(s.symbol, 8),
+        pad(s.symbol, symW),
         pad(s.exchange, 13),
-        pad(s.contract, 16),
+        pad(s.contract, conW),
         pad(`${s.intervalHours}h`, 9),
         pad(formatPct(s.fundingRate * 100, 4), 12, true),
         pad(formatPct((s.fundingRate8h ?? s.fundingRate) * 100, 4), 12, true),
         pad(formatPct(s.annualisedAprPct, 2), 11, true),
-        pad(formatPrice(s.markPrice), 12, true),
+        pad(formatPrice(s.markPrice), markW, true),
       ].join(" ")
     );
   }
@@ -201,6 +210,12 @@ function printTable(result: RadarResult): void {
         `  ${pad(sp.symbol, 6)} ${sp.aprSpreadPct.toFixed(2)}% APR spread (high: ${sp.highest.exchange} ${formatPct(sp.highest.annualisedAprPct, 2)}, low: ${sp.lowest.exchange} ${formatPct(sp.lowest.annualisedAprPct, 2)})`
       );
     }
+  }
+
+  const missing = result.symbols.filter((sym) => !result.snapshots.some((s) => s.symbol === sym));
+  if (missing.length) {
+    console.log("");
+    console.log(`No funding data for: ${missing.join(", ")}`);
   }
 
   if (result.errors.length) {
@@ -222,12 +237,16 @@ function printBasis(rows: BasisRow[]): void {
   console.log("");
   console.log("Spot-perp basis (perp mark vs spot last price on the same exchange):");
   console.log("");
+  const symW = Math.max(8, ...rows.map((b) => b.symbol.length)) + 1;
+  const perpW = Math.max(13, ...rows.map((b) => formatPrice(b.perpPrice).length)) + 1;
+  const pairW = Math.max(12, ...rows.map((b) => b.spotPair.length)) + 1;
+  const spotW = Math.max(13, ...rows.map((b) => formatPrice(b.spotPrice).length)) + 1;
   const header = [
-    pad("SYMBOL", 8),
+    pad("SYMBOL", symW),
     pad("EXCHANGE", 13),
-    pad("PERP", 13, true),
-    pad("SPOT PAIR", 12),
-    pad("SPOT", 13, true),
+    pad("PERP", perpW, true),
+    pad("SPOT PAIR", pairW),
+    pad("SPOT", spotW, true),
     pad("BASIS BPS", 11, true),
     pad("ANN BASIS", 11, true),
   ].join(" ");
@@ -236,11 +255,11 @@ function printBasis(rows: BasisRow[]): void {
   for (const b of rows) {
     console.log(
       [
-        pad(b.symbol, 8),
+        pad(b.symbol, symW),
         pad(b.exchange, 13),
-        pad(formatPrice(b.perpPrice), 13, true),
-        pad(b.spotPair, 12),
-        pad(formatPrice(b.spotPrice), 13, true),
+        pad(formatPrice(b.perpPrice), perpW, true),
+        pad(b.spotPair, pairW),
+        pad(formatPrice(b.spotPrice), spotW, true),
         pad(formatBps(b.basisBps), 11, true),
         pad(formatPct(b.basisAnnualisedPct, 2), 11, true),
       ].join(" ")
@@ -314,7 +333,7 @@ async function main(): Promise<void> {
           if (!opts.json) console.clear();
           await runOnce(opts);
         } catch (err) {
-          console.error(err instanceof Error ? err.message : String(err));
+          console.error(formatError(err));
         }
         scheduleNext();
       }, opts.watchSec * 1000);
@@ -336,7 +355,7 @@ function isMainModule(): boolean {
 
 if (isMainModule()) {
   main().catch((err) => {
-    console.error(err instanceof Error ? err.message : String(err));
+    console.error(formatError(err));
     process.exit(err instanceof UsageError ? 2 : 1);
   });
 }

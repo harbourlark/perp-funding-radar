@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Funding intervals are now read per contract on Binance USD-M, Bybit linear, OKX swap, Bitget USDT-M, Gate.io, and HTX linear swap, instead of assuming 8h. Many contracts on those venues settle every 4h or 1h, so their 8h rate and APR were previously understated or overstated.
+- Symbol normalisation: contract names (`BTCUSDT`, `BTC-USDT-SWAP`, `BTC_USDT`, `XBTUSDTM`, `PF_XBTUSD`), `XBT`, and comma-separated lists (`BTC,ETH`) now resolve to the base asset.
+- Hyperliquid coin names are resolved through the SDK `nameToCoin()`; `1000PEPE` maps to `kPEPE`, HIP-3 markets such as `xyz:TSLA` are read from their DEX, and delisted markets are skipped.
+- OKX funding is read for all swaps in one request, so a venue-wide failure is reported instead of silently returning no rows. KuCoin reports a venue error when every request fails for reasons other than an unknown contract.
+- Venue errors that are plain response objects now show the exchange message instead of `[object Object]`.
+- The extra OKX, KuCoin and HTX price lookups are bounded by the request timeout.
+- Coinbase `1000PEPE` and `1000SHIB` perpetual-style contracts quote 1000 tokens; their prices are now scaled to one token.
+- Small unit prices (PEPE, SHIB) are printed with enough decimals instead of `0.0000`, and table columns widen for long symbols and prices.
+- The table notes requested symbols that no venue returned.
+- Removed `as unknown as` casts for Coinbase products and KuCoin spot tickers.
+- README: exchange interval sources, symbols, example output from public mainnet endpoints, output field reference, exit codes, and more troubleshooting. llms.txt: fixed the quick start, which used a non-existent `--coins` flag.
+
 ## 0.2.0 (2026-12-21)
 
 - Added `--basis`: spot-perp basis per exchange, comparing the perpetual price with the same exchange's spot price, in bps and simple annualised percent, as a terminal table or JSON `basis` rows. Works with `--watch` and `--json`.

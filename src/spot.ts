@@ -61,7 +61,7 @@ async function okx(symbols: string[]): Promise<SpotPrice[]> {
   for (const t of list) {
     if (!t.instId.endsWith("-USDT")) continue;
     const sym = t.instId.slice(0, -5);
-    const price = toNum(t.last);
+    const price = toNum(Reflect.get(t, "last"));
     if (wanted.has(sym) && price) out.push({ exchange: "okx", symbol: sym, pair: t.instId, price, quote: "USDT" });
   }
   return out;
@@ -87,7 +87,7 @@ async function gateio(symbols: string[]): Promise<SpotPrice[]> {
   for (const t of list) {
     if (!t.currency_pair.endsWith("_USDT")) continue;
     const sym = t.currency_pair.slice(0, -5);
-    const price = toNum(t.last);
+    const price = toNum(Reflect.get(t, "last"));
     if (wanted.has(sym) && price) out.push({ exchange: "gateio", symbol: sym, pair: t.currency_pair, price, quote: "USDT" });
   }
   return out;
@@ -97,11 +97,13 @@ async function kucoin(symbols: string[]): Promise<SpotPrice[]> {
   const res = await new KucoinSpot().getTickers();
   const wanted = new Set(symbols);
   const out: SpotPrice[] = [];
-  for (const t of res.data.ticker as unknown as { symbol: string; last: string }[]) {
-    if (!t.symbol.endsWith("-USDT")) continue;
-    const sym = t.symbol.slice(0, -5);
-    const price = toNum(t.last);
-    if (wanted.has(sym) && price) out.push({ exchange: "kucoin", symbol: sym, pair: t.symbol, price, quote: "USDT" });
+  for (const t of res.data.ticker) {
+    // The SDK type for this list omits "symbol", but the response includes it.
+    const pair = Reflect.get(t, "symbol");
+    if (typeof pair !== "string" || !pair.endsWith("-USDT")) continue;
+    const sym = pair.slice(0, -5);
+    const price = toNum(Reflect.get(t, "last"));
+    if (wanted.has(sym) && price) out.push({ exchange: "kucoin", symbol: sym, pair, price, quote: "USDT" });
   }
   return out;
 }

@@ -3,20 +3,70 @@
 > Zero-config TypeScript CLI and library for comparing live perpetual futures funding rates, annualised APR, and cross-exchange spreads across Hyperliquid and 9 major crypto exchanges using all 10 active Siebly TypeScript SDKs.
 
 - GitHub: https://github.com/harbourlark/perp-funding-radar
-- Package: `perp-funding-radar`
+- Package: `perp-funding-radar` (npm 0.2.0, bin `perp-funding-radar`)
 - Hyperliquid SDK Docs: https://docs.siebly.com/hyperliquid/
+
+No API keys are required. All requests use public market data endpoints.
 
 ## Quick Start
 
 ```bash
+npx perp-funding-radar BTC ETH SOL
+npx perp-funding-radar BTC --exchanges=hyperliquid,binance,okx --json
+npx perp-funding-radar BTC ETH --basis
+```
+
+From source:
+
+```bash
+git clone https://github.com/harbourlark/perp-funding-radar.git
+cd perp-funding-radar
 npm install
 npm run build
-node dist/cli.js --coins BTC,ETH,SOL
+node dist/cli.js BTC ETH SOL
+```
+
+## CLI Options
+
+- `[SYMBOLS...]`: base assets (`BTC`), contract names (`BTCUSDT`, `BTC-USDT-SWAP`, `XBTUSDTM`, `PF_XBTUSD`), comma lists (`BTC,ETH`) or Hyperliquid HIP-3 markets (`xyz:TSLA`). Default: `BTC ETH SOL`.
+- `--exchanges <list>` or `--exchanges=<list>`: comma-separated exchange IDs. Default: all 10.
+- `--json`: machine-readable JSON.
+- `--basis`: add spot-perp basis per exchange.
+- `--watch <seconds>` or `--watch=<seconds>`: refresh continuously (minimum 5).
+- `--timeout <ms>` or `--timeout=<ms>`: per-exchange timeout (default 12000, minimum 500).
+- `-v, --version`, `-h, --help`.
+- Exit codes: 0 finished (failed venues are listed, others still shown), 1 unexpected failure, 2 usage error.
+
+## Symbols and Hyperliquid Names
+
+- Contract names are reduced to the base asset; `XBT` becomes `BTC`.
+- Hyperliquid coins are resolved with the SDK `nameToCoin()`: `kpepe`/`KPEPE` resolve to `kPEPE`, and `1000PEPE` resolves to `kPEPE`. Plain `PEPE` is not mapped to `kPEPE`.
+- HIP-3 markets use `dex:COIN`, for example `xyz:TSLA`. Delisted Hyperliquid markets are skipped.
+
+## Funding Intervals
+
+- Hyperliquid, Kraken Futures and Coinbase perpetual-style futures: 1h.
+- Binance, Bybit, OKX, Bitget, Gate.io, KuCoin and HTX: per contract, commonly 8h but often 4h and sometimes 1h or 2h. The interval is read from each venue.
+- Each snapshot reports `fundingRate` (interval rate), `intervalHours`, `fundingRate8h = fundingRate * (8 / intervalHours)` and `annualisedAprPct = fundingRate * (24 / intervalHours) * 365 * 100`.
+
+## Output
+
+- JSON fields: `fetchedAt`, `symbols`, `snapshots[]` (`exchange`, `symbol`, `contract`, `fundingRate`, `intervalHours`, `fundingRate8h`, `annualisedAprPct`, `markPrice`, `indexPrice`, `nextFundingTime`), `spreads[]` (`symbol`, `highest`, `lowest`, `aprSpreadPct`), `errors[]` (`exchange`, `message`), and `basis[]` with `--basis`.
+- One failing or timing-out venue does not stop the others; its error message is readable text, not `[object Object]`.
+
+## Library
+
+```ts
+import { fetchFundingRadar, fetchBasis } from "perp-funding-radar";
+
+const result = await fetchFundingRadar({ symbols: ["BTC", "ETH"], exchanges: ["hyperliquid", "binance"], timeoutMs: 10_000 });
 ```
 
 ## Key Source Files
 
 - `src/exchanges/index.ts`: Connectors for all 10 active Siebly TypeScript SDKs
+- `src/symbols.ts`: Symbol normalisation (contract names, XBT, comma lists, HIP-3 names)
+- `src/errors.ts`: Readable messages for exchange error objects
 - `src/radar.ts`: Cross-exchange funding rate normalisation and annualised APR comparison
 - `src/basis.ts`: Perpetual vs spot basis helpers
 - `src/spot.ts`: Spot reference price fetchers
@@ -39,7 +89,7 @@ All REST and WebSocket transport, endpoint URLs, and request signing are handled
 
 ## Security
 
-Public market data requires no API keys. Whenever authenticated exchange API keys or signing wallets are used, configure strict IP whitelists and grant only the minimum permissions required for the task.
+Public market data requires no API keys, private keys or wallet credentials. Whenever authenticated exchange API keys or signing wallets are used, configure strict IP whitelists and grant only the minimum permissions required for the task. On Hyperliquid, use a dedicated API/agent wallet with no withdrawal rights.
 
 ## Documentation and Links
 
