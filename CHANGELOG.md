@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added historical funding rates across all 10 exchanges (`--history`, `--days`, `--start`, `--end`, `fetchFundingHistory()`), with automatic pagination, cumulative and daily UTC summaries, incomplete-data warnings, and JSON or CSV export.
+
 - Funding intervals are now read per contract on Binance USD-M, Bybit linear, OKX swap, Bitget USDT-M, Gate.io, and HTX linear swap, instead of assuming 8h. Many contracts on those venues settle every 4h or 1h, so their 8h rate and APR were previously understated or overstated.
 - Symbol normalisation: contract names (`BTCUSDT`, `BTC-USDT-SWAP`, `BTC_USDT`, `XBTUSDTM`, `PF_XBTUSD`), `XBT`, and comma-separated lists (`BTC,ETH`) now resolve to the base asset.
 - Hyperliquid coin names are resolved through the SDK `nameToCoin()`; `1000PEPE` maps to `kPEPE`, HIP-3 markets such as `xyz:TSLA` are read from their DEX, and delisted markets are skipped.

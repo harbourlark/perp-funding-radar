@@ -94,6 +94,11 @@ npm run smoke
 | `--exchanges <list>` | Comma-separated exchange IDs (`--exchanges=a,b` also supported) | All 10 exchanges |
 | `--json` | Print raw JSON output for scripts, pipelines, or AI agents | `false` |
 | `--basis` | Also fetch spot prices and show spot-perp basis per exchange (bps and simple annualised) | `false` |
+| `--history` | Show settled funding history instead of live funding (default: last 7 days) | `false` |
+| `--days <n>` | History for the last N days (1 to 90); enables history mode | `7` |
+| `--start <time>` | Inclusive history start: `YYYY-MM-DD` (UTC) or ISO date-time with zone | Calculated from `--days` |
+| `--end <time>` | Inclusive history end: `YYYY-MM-DD` (UTC) or ISO date-time with zone | Now |
+| `--csv` | Export individual historical funding records as CSV; enables history mode | `false` |
 | `--watch <seconds>` | Refresh continuously every N seconds (minimum `5`) | Off |
 | `--timeout <ms>` | Per-exchange request timeout in milliseconds (minimum `500`) | `12000` |
 | `-v, --version` | Print the package version | - |
@@ -439,6 +444,64 @@ Per exchange:
 
 If an interval lookup fails, the venue falls back to 8h (1h for Coinbase) rather than dropping the venue. Cross-exchange APR spreads compare the highest and lowest annualised rate for each symbol.
 
+## Historical funding rates (`--history`)
+
+Download settled perpetual funding rates over a date range and compare them across all 10 exchanges:
+
+```bash
+# The last 7 days (default)
+perp-funding-radar BTC --history
+
+# The last 30 days, with up to 30 seconds per exchange
+perp-funding-radar BTC ETH --days 30 --timeout 30000
+
+# An inclusive date range, exported as CSV
+perp-funding-radar BTC --start 2026-12-01 --end 2026-12-08 --csv > btc-funding.csv
+
+# Daily UTC totals from JSON
+perp-funding-radar BTC --days 7 --exchanges hyperliquid --json | jq '.series[0].daily'
+```
+
+`--days`, `--start`, `--end` and `--csv` enable history mode automatically. Ranges can cover up to 90 days and are paginated automatically. `--days` counts back from `--end`, or from now when no end is given. Dates without a time mean 00:00 UTC; date-times must include `Z` or a UTC offset, for example `2026-12-01T08:00:00Z`. Both boundaries are inclusive, using the timestamps returned by each exchange.
+
+| Exchange | Siebly SDK and historical data |
+| --- | --- |
+| Hyperliquid | `@siebly/hyperliquid-api`: hourly history, including HIP-3 markets |
+| Binance | `binance`: USD-M funding rate history |
+| Bybit | `bybit-api`: linear funding rate history |
+| OKX | `okx-api`: swap history, using the realised rate when present |
+| Bitget | `bitget-api`: USDT futures funding rate history |
+| KuCoin | `kucoin-api`: futures funding rate history |
+| Gate.io | `gateio-api`: USDT settled funding rate history |
+| Coinbase | `coinbase-api`: hourly history from Coinbase global perpetuals, such as `BTC_USDC-PERPETUAL` |
+| Kraken | `@siebly/kraken-api`: hourly history, using the relative funding rate |
+| HTX | `@siebly/htx-api`: linear swap funding rate history |
+
+Historical Coinbase rows refer to its global perpetual markets, whereas the live snapshot reads Coinbase perpetual-style futures. The library prefers the USDC linear perpetual and falls back to the inverse perpetual. Except on Coinbase, history is read for the same currently listed contracts as the live snapshot.
+
+JSON output contains `fetchedAt`, `start`, `end`, `symbols`, `series[]` and `errors[]`. Each series has:
+
+- `entries[]`: individual settlements, oldest first, with `time` (Unix milliseconds), decimal `fundingRate` and, when the previous settlement is known, `intervalHours`.
+- `cumulativeFundingRate`: the uncompounded sum of the returned rates. `annualisedAprPct` scales this sum to 365 days over the whole requested range, as a percentage.
+- `minFundingRate`, `maxFundingRate`, `positiveCount`, `negativeCount`, `zeroCount` and `daily[]` totals grouped by UTC day.
+- `complete` and an optional `warning`: if a later page fails or the exchange times out, records already received are kept and marked incomplete. Other exchanges still return their data.
+
+CSV export contains one row per settlement. CSV warnings are written to standard error. Exchanges retain different amounts of history, and a newly listed contract has no records before its listing; `complete` indicates that the download finished without a detected pagination or request problem.
+
+```ts
+import { fetchFundingHistory } from "perp-funding-radar";
+
+const history = await fetchFundingHistory({
+  symbols: ["BTC", "xyz:TSLA"],
+  start: "2026-12-01",
+  end: "2026-12-08",
+});
+
+for (const series of history.series) {
+  console.log(series.exchange, series.symbol, series.cumulativeFundingRate, series.complete);
+}
+```
+
 ## Programmatic TypeScript API
 
 ```ts
@@ -465,6 +528,8 @@ Exported symbols:
 - `DEFAULT_SYMBOLS`: `["BTC", "ETH", "SOL"]`
 - `fetchBasis(options?: RadarOptions)`: funding result plus `basis` rows (same data as `--basis`)
 - `computeBasis(snapshots, spots)`: pure basis calculation
+- `fetchFundingHistory(options?: FundingHistoryOptions): Promise<FundingHistoryResult>`: paginated settled funding history
+- `fundingHistoryToCsv(result)`: export historical funding records as CSV
 - `toRate8h(rate, intervalHours)`: rescale an interval funding rate to 8 hours
 - `SPOT_FETCHERS`: per-exchange spot price fetchers
 - Types: `ExchangeId`, `FundingSnapshot`, `SymbolSpread`, `ExchangeError`, `RadarOptions`, `RadarResult`, `BasisRow`, `BasisResult`, `SpotPrice`

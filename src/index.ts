@@ -12,3 +12,12 @@ export type {
   RadarResult,
   SymbolSpread,
 } from "./types.js";
+export {
+  fetchFundingHistory, summariseFundingHistory, resolveHistoryRange,
+  fundingHistoryToCsv, FundingHistoryInputError, MAX_HISTORY_DAYS,
+} from "./history.js";
+export type {
+  HistoryTime, FundingHistoryOptions, FundingHistoryEntry, DailyFundingHistory,
+  FundingHistorySeries, FundingHistoryResult,
+} from "./history.js";
+export type { FundingHistoryRange } from "./history.js";

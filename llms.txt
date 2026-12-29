@@ -32,6 +32,7 @@ node dist/cli.js BTC ETH SOL
 - `--exchanges <list>` or `--exchanges=<list>`: comma-separated exchange IDs. Default: all 10.
 - `--json`: machine-readable JSON.
 - `--basis`: add spot-perp basis per exchange.
+- `--history`: settled funding history (default: last 7 days). `--days <n>` selects 1 to 90 days; `--start <time>` and `--end <time>` set an inclusive range using UTC dates or ISO date-times with a zone. `--csv` exports historical records. Coinbase history uses global perpetual markets such as `BTC_USDC-PERPETUAL`.
 - `--watch <seconds>` or `--watch=<seconds>`: refresh continuously (minimum 5).
 - `--timeout <ms>` or `--timeout=<ms>`: per-exchange timeout (default 12000, minimum 500).
 - `-v, --version`, `-h, --help`.
@@ -62,8 +63,17 @@ import { fetchFundingRadar, fetchBasis } from "perp-funding-radar";
 const result = await fetchFundingRadar({ symbols: ["BTC", "ETH"], exchanges: ["hyperliquid", "binance"], timeoutMs: 10_000 });
 ```
 
+Historical funding:
+
+```ts
+import { fetchFundingHistory } from "perp-funding-radar";
+
+const history = await fetchFundingHistory({ symbols: ["BTC"], days: 30 });
+```
+
 ## Key Source Files
 
+- `src/history.ts`: Paginated funding history across all 10 exchanges
 - `src/exchanges/index.ts`: Connectors for all 10 active Siebly TypeScript SDKs
 - `src/symbols.ts`: Symbol normalisation (contract names, XBT, comma lists, HIP-3 names)
 - `src/errors.ts`: Readable messages for exchange error objects

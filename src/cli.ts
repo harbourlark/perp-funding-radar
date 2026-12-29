@@ -9,6 +9,10 @@ import type { FundingSnapshot } from "./types.js";
 import type { ExchangeId, RadarResult } from "./types.js";
 import { normaliseSymbols } from "./symbols.js";
 import { formatError } from "./errors.js";
+import {
+  fetchFundingHistory, fundingHistoryToCsv, FundingHistoryInputError, resolveHistoryRange,
+  type FundingHistoryOptions, type FundingHistoryResult,
+} from "./history.js";
 
 const require = createRequire(import.meta.url);
 const pkg = require("../package.json") as { version?: string };
@@ -26,6 +30,8 @@ export interface CliOptions {
   exchanges?: ExchangeId[];
   json: boolean;
   basis: boolean;
+  history?: Pick<FundingHistoryOptions, "days" | "start" | "end">;
+  csv?: boolean;
   watchSec: number;
   timeoutMs: number;
   showHelp: boolean;
@@ -43,6 +49,11 @@ const HELP_TEXT = [
   `                      Available: ${ALL_EXCHANGES.join(", ")}`,
   "  --json              Print machine-readable JSON output (for scripts, jq, or agents)",
   "  --basis             Also show spot-perp basis (perp mark vs spot price, bps and annualised)",
+  "  --history           Show settled funding history instead of live funding (default: 7 days)",
+  "  --days <n>          History for the last N days (1 to 90; enables --history)",
+  "  --start <time>      Inclusive history start: YYYY-MM-DD (UTC) or ISO date-time with zone",
+  "  --end <time>        Inclusive history end: YYYY-MM-DD (UTC) or ISO date-time with zone",
+  "  --csv               Export historical funding records as CSV (enables --history)",
   "  --watch <seconds>   Refresh continuously every N seconds (minimum 5)",
   "  --timeout <ms>      Per-exchange request timeout in milliseconds (default: 12000)",
   "  -v, --version       Print version number",
@@ -52,6 +63,8 @@ const HELP_TEXT = [
   "  perp-funding-radar BTC ETH SOL",
   "  perp-funding-radar BTC --exchanges=hyperliquid,binance,okx --json",
   "  perp-funding-radar ETH SOL --watch 30 --timeout 15000",
+  "  perp-funding-radar BTC --history --days 30",
+  "  perp-funding-radar BTC --start 2026-01-01 --end 2026-01-08 --csv",
 ].join("\n");
 
 function parseExchangeList(rawValue: string): ExchangeId[] {
@@ -78,6 +91,9 @@ export function parseArgs(argv: string[]): CliOptions {
   let json = false;
   let basis = false;
   let watchSec = 0;
+  let history = false;
+  let csv = false;
+  const historyRange: NonNullable<CliOptions["history"]> = {};
   let timeoutMs = 12_000;
   let showHelp = false;
   let showVersion = false;
@@ -92,6 +108,27 @@ export function parseArgs(argv: string[]): CliOptions {
       json = true;
     } else if (arg === "--basis") {
       basis = true;
+    } else if (arg === "--history") {
+      history = true;
+    } else if (arg === "--csv") {
+      csv = true;
+      history = true;
+    } else if (/^--(days|start|end)(=|$)/.test(arg)) {
+      const eq = arg.indexOf("=");
+      const flag = eq === -1 ? arg : arg.slice(0, eq);
+      const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
+      if (!value || (eq === -1 && value.startsWith("--"))) {
+        throw new UsageError(flag + " requires a value");
+      }
+      history = true;
+      if (flag === "--days") {
+        if (!/^\d+$/.test(value)) throw new UsageError("--days must be an integer between 1 and 90");
+        historyRange.days = Number(value);
+      } else if (flag === "--start") {
+        historyRange.start = value;
+      } else {
+        historyRange.end = value;
+      }
     } else if (arg.startsWith("--exchanges=")) {
       exchanges = parseExchangeList(arg.slice("--exchanges=".length));
     } else if (arg === "--exchanges") {
@@ -134,7 +171,19 @@ export function parseArgs(argv: string[]): CliOptions {
     }
   }
 
+  if (history) {
+    if (basis) throw new UsageError("History cannot be combined with --basis");
+    if (csv && json) throw new UsageError("Use either --csv or --json, not both");
+    try {
+      resolveHistoryRange(historyRange);
+    } catch (err) {
+      throw new UsageError(formatError(err));
+    }
+  }
+
   return {
+    ...(history ? { history: historyRange } : {}),
+    ...(csv ? { csv: true } : {}),
     symbols: normaliseSymbols(rawSymbols).length ? normaliseSymbols(rawSymbols) : [...DEFAULT_SYMBOLS],
     exchanges,
     json,
@@ -268,7 +317,61 @@ function printBasis(rows: BasisRow[]): void {
   if (rows.length === 0) console.log("  No basis rows: no venue returned both a perp and a spot price.");
 }
 
+function printHistory(result: FundingHistoryResult): void {
+  console.log("Perp Funding History (" + result.start + " to " + result.end + ")");
+  console.log("");
+  const symW = Math.max(8, ...result.series.map((s) => s.symbol.length)) + 1;
+  const conW = Math.max(18, ...result.series.map((s) => s.contract.length)) + 1;
+  const pct = (n: number | null) => n === null ? "-" : formatPct(n * 100, 4);
+  const header = [
+    pad("SYMBOL", symW), pad("EXCHANGE", 13), pad("CONTRACT", conW),
+    pad("ROWS", 6, true), pad("CUMULATIVE", 12, true), pad("APR", 11, true),
+    pad("MIN", 12, true), pad("MAX", 12, true), pad("STATUS", 10),
+  ].join(" ");
+  console.log(header);
+  console.log("-".repeat(header.length));
+  for (const s of result.series) {
+    console.log([
+      pad(s.symbol, symW), pad(s.exchange, 13), pad(s.contract, conW),
+      pad(String(s.entries.length), 6, true), pad(pct(s.cumulativeFundingRate), 12, true),
+      pad(formatPct(s.annualisedAprPct, 2), 11, true),
+      pad(pct(s.minFundingRate), 12, true), pad(pct(s.maxFundingRate), 12, true),
+      pad(s.complete ? "complete" : "incomplete", 10),
+    ].join(" "));
+  }
+  const missing = result.symbols.filter((sym) => !result.series.some((s) => s.symbol === sym));
+  if (missing.length) {
+    console.log("");
+    console.log("No funding history for: " + missing.join(", "));
+  }
+  if (result.errors.length) {
+    console.log("");
+    console.log("Skipped / incomplete venues:");
+    for (const err of result.errors) console.log("  " + err.exchange + ": " + err.message);
+  }
+}
+
 async function runOnce(opts: CliOptions): Promise<void> {
+  if (opts.history) {
+    let result: FundingHistoryResult;
+    try {
+      result = await fetchFundingHistory({
+        symbols: opts.symbols, exchanges: opts.exchanges, timeoutMs: opts.timeoutMs, ...opts.history,
+      });
+    } catch (err) {
+      if (err instanceof FundingHistoryInputError) throw new UsageError(err.message);
+      throw err;
+    }
+    if (opts.csv) {
+      process.stdout.write(fundingHistoryToCsv(result));
+      for (const err of result.errors) console.error(err.exchange + ": " + err.message);
+    } else if (opts.json) {
+      console.log(JSON.stringify(result, null, 2));
+    } else {
+      printHistory(result);
+    }
+    return;
+  }
   if (opts.basis) {
     const result = await fetchBasis({
       symbols: opts.symbols,
@@ -330,7 +433,7 @@ async function main(): Promise<void> {
       timer = setTimeout(async () => {
         if (stopped) return;
         try {
-          if (!opts.json) console.clear();
+          if (!opts.json && !opts.csv) console.clear();
           await runOnce(opts);
         } catch (err) {
           console.error(formatError(err));
