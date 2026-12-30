@@ -502,6 +502,22 @@ for (const series of history.series) {
 }
 ```
 
+## Funding alerts and recordings
+
+Monitor live funding across any of the ten exchanges. Events are emitted when a condition starts or ends, so a rate that remains above a threshold does not produce repeated alerts.
+
+```sh
+perp-funding-radar BTC ETH --alert-funding 20 --alert-spread 15 --alert-reversals --watch 60 --state data/funding-state.json --record data/funding.ndjson --json
+```
+
+- `--alert-funding <pct>`: notify when the absolute annualised funding rate reaches this percentage. Positive and negative funding both count.
+- `--alert-spread <pct>`: notify when the difference between the highest and lowest annualised rates reaches this many percentage points.
+- `--alert-reversals`: notify when a market changes between positive and negative funding. The first observation establishes the direction.
+- `--state <file>`: preserve state between runs, for example when running once from cron. Use the same conditions with the same state file.
+- `--record <file>`: append each result and its events to an NDJSON file. With `--json`, monitor output is one JSON object per line.
+
+Missing data from a failed exchange does not resolve an active alert. The library exports `createFundingMonitorState()`, `evaluateFundingMonitor()`, `loadFundingMonitorState()`, `saveFundingMonitorState()` and `recordFundingMonitor()` for the same workflow.
+
 ## Programmatic TypeScript API
 
 ```ts

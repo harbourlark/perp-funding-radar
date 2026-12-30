@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added funding threshold, cross-exchange spread and sign reversal alerts with persistent state and NDJSON recordings.
+
 - Added historical funding rates across all 10 exchanges (`--history`, `--days`, `--start`, `--end`, `fetchFundingHistory()`), with automatic pagination, cumulative and daily UTC summaries, incomplete-data warnings, and JSON or CSV export.
 
 - Funding intervals are now read per contract on Binance USD-M, Bybit linear, OKX swap, Bitget USDT-M, Gate.io, and HTX linear swap, instead of assuming 8h. Many contracts on those venues settle every 4h or 1h, so their 8h rate and APR were previously understated or overstated.

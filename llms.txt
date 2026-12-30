@@ -33,6 +33,7 @@ node dist/cli.js BTC ETH SOL
 - `--json`: machine-readable JSON.
 - `--basis`: add spot-perp basis per exchange.
 - `--history`: settled funding history (default: last 7 days). `--days <n>` selects 1 to 90 days; `--start <time>` and `--end <time>` set an inclusive range using UTC dates or ISO date-times with a zone. `--csv` exports historical records. Coinbase history uses global perpetual markets such as `BTC_USDC-PERPETUAL`.
+- `--alert-funding <pct>`, `--alert-spread <pct>` and `--alert-reversals`: monitor funding transitions; `--state <file>` persists state and `--record <file>` appends NDJSON recordings.
 - `--watch <seconds>` or `--watch=<seconds>`: refresh continuously (minimum 5).
 - `--timeout <ms>` or `--timeout=<ms>`: per-exchange timeout (default 12000, minimum 500).
 - `-v, --version`, `-h, --help`.

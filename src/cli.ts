@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { ALL_EXCHANGES } from "./exchanges/index.js";
@@ -9,6 +10,11 @@ import type { FundingSnapshot } from "./types.js";
 import type { ExchangeId, RadarResult } from "./types.js";
 import { normaliseSymbols } from "./symbols.js";
 import { formatError } from "./errors.js";
+import {
+ createFundingMonitorState, evaluateFundingMonitor, loadFundingMonitorState,
+ saveFundingMonitorState, recordFundingMonitor, FundingMonitorInputError,
+ type FundingMonitorOptions, type FundingMonitorState,
+} from "./monitor.js";
 import {
   fetchFundingHistory, fundingHistoryToCsv, FundingHistoryInputError, resolveHistoryRange,
   type FundingHistoryOptions, type FundingHistoryResult,
@@ -26,6 +32,9 @@ class UsageError extends Error {
 }
 
 export interface CliOptions {
+  monitor?: FundingMonitorOptions;
+  stateFile?: string;
+  recordFile?: string;
   symbols: string[];
   exchanges?: ExchangeId[];
   json: boolean;
@@ -54,6 +63,11 @@ const HELP_TEXT = [
   "  --start <time>      Inclusive history start: YYYY-MM-DD (UTC) or ISO date-time with zone",
   "  --end <time>        Inclusive history end: YYYY-MM-DD (UTC) or ISO date-time with zone",
   "  --csv               Export historical funding records as CSV (enables --history)",
+  "  --alert-funding <pct>  Notify when absolute annualised funding reaches this percentage",
+  "  --alert-spread <pct>   Notify when the annualised cross-exchange spread reaches this value",
+  "  --alert-reversals      Notify when funding changes between positive and negative",
+  "  --state <file>         Save monitor state between runs",
+  "  --record <file>        Append monitor snapshots and events to an NDJSON file",
   "  --watch <seconds>   Refresh continuously every N seconds (minimum 5)",
   "  --timeout <ms>      Per-exchange request timeout in milliseconds (default: 12000)",
   "  -v, --version       Print version number",
@@ -97,6 +111,9 @@ export function parseArgs(argv: string[]): CliOptions {
   let timeoutMs = 12_000;
   let showHelp = false;
   let showVersion = false;
+  const monitor: FundingMonitorOptions = {};
+  let stateFile: string | undefined;
+  let recordFile: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -163,6 +180,21 @@ export function parseArgs(argv: string[]): CliOptions {
         throw new UsageError("--timeout must be a number of milliseconds >= 500");
       }
       timeoutMs = Math.floor(ms);
+    } else if (["--alert-funding", "--alert-spread", "--state", "--record"].some((flag) => arg === flag || arg.startsWith(flag + "="))) {
+      const eq = arg.indexOf("=");
+      const flag = eq < 0 ? arg : arg.slice(0, eq);
+      const value = eq < 0 ? argv[++i] : arg.slice(eq + 1);
+      if (!value || (eq < 0 && value.startsWith("-"))) throw new UsageError(flag + " requires a value");
+      if (flag === "--state") stateFile = value;
+      else if (flag === "--record") recordFile = value;
+      else {
+        const n = Number(value);
+        if (!Number.isFinite(n) || n <= 0) throw new UsageError(flag + " must be a positive finite number");
+        if (flag === "--alert-funding") monitor.fundingApr = n;
+        else monitor.spreadApr = n;
+      }
+    } else if (arg === "--alert-reversals") {
+      monitor.reversals = true;
     } else if (arg.startsWith("-")) {
       throw new UsageError(`Unknown option: ${arg}. Run with --help for usage.`);
     } else {
@@ -171,6 +203,16 @@ export function parseArgs(argv: string[]): CliOptions {
     }
   }
 
+  const monitoring = Object.keys(monitor).length > 0;
+  if (monitoring && (history || basis || csv)) {
+    throw new UsageError("Monitoring cannot be combined with history, --basis or --csv");
+  }
+  if (!monitoring && (stateFile || recordFile)) {
+    throw new UsageError("--state and --record require --alert-funding, --alert-spread or --alert-reversals");
+  }
+  if (stateFile && recordFile && resolve(stateFile) === resolve(recordFile)) {
+    throw new UsageError("--state and --record must use different files");
+  }
   if (history) {
     if (basis) throw new UsageError("History cannot be combined with --basis");
     if (csv && json) throw new UsageError("Use either --csv or --json, not both");
@@ -184,6 +226,7 @@ export function parseArgs(argv: string[]): CliOptions {
   return {
     ...(history ? { history: historyRange } : {}),
     ...(csv ? { csv: true } : {}),
+    ...(monitoring ? { monitor, stateFile, recordFile } : {}),
     symbols: normaliseSymbols(rawSymbols).length ? normaliseSymbols(rawSymbols) : [...DEFAULT_SYMBOLS],
     exchanges,
     json,
@@ -351,7 +394,45 @@ function printHistory(result: FundingHistoryResult): void {
   }
 }
 
+let monitorState: FundingMonitorState | undefined;
+
+async function runMonitor(opts: CliOptions, options: FundingMonitorOptions): Promise<void> {
+  try {
+    monitorState ??= opts.stateFile
+      ? await loadFundingMonitorState(opts.stateFile, options)
+      : createFundingMonitorState(options);
+  } catch (error) {
+    if (error instanceof FundingMonitorInputError) throw new UsageError(error.message);
+    throw error;
+  }
+  const result = await fetchFundingRadar({
+    symbols: opts.symbols, exchanges: opts.exchanges, timeoutMs: opts.timeoutMs,
+  });
+  if (!result.snapshots.length) {
+    throw new Error("No funding data returned; monitor state was not changed. " +
+      result.errors.map((e) => e.exchange + ": " + e.message).join("; "));
+  }
+  const evaluated = evaluateFundingMonitor(result, monitorState, options);
+  if (opts.recordFile) await recordFundingMonitor(opts.recordFile, result, evaluated.events);
+  if (opts.stateFile) await saveFundingMonitorState(opts.stateFile, evaluated.state);
+  monitorState = evaluated.state;
+  if (opts.json) {
+    console.log(JSON.stringify({
+      fetchedAt: result.fetchedAt,
+      events: evaluated.events,
+      active: Object.values(evaluated.state.active),
+      errors: result.errors,
+    }));
+  } else {
+    console.log(result.fetchedAt + ": " + evaluated.events.length + " funding event(s), " +
+      Object.keys(evaluated.state.active).length + " active condition(s)");
+    for (const event of evaluated.events) console.log("  [" + event.type + "] " + event.message);
+    for (const error of result.errors) console.error("  " + error.exchange + ": " + error.message);
+  }
+}
+
 async function runOnce(opts: CliOptions): Promise<void> {
+  if (opts.monitor) return runMonitor(opts, opts.monitor);
   if (opts.history) {
     let result: FundingHistoryResult;
     try {
@@ -433,7 +514,7 @@ async function main(): Promise<void> {
       timer = setTimeout(async () => {
         if (stopped) return;
         try {
-          if (!opts.json && !opts.csv) console.clear();
+          if (!opts.json && !opts.csv && !opts.monitor) console.clear();
           await runOnce(opts);
         } catch (err) {
           console.error(formatError(err));

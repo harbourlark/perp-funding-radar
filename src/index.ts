@@ -21,3 +21,8 @@ export type {
   FundingHistorySeries, FundingHistoryResult,
 } from "./history.js";
 export type { FundingHistoryRange } from "./history.js";
+export {
+  createFundingMonitorState, evaluateFundingMonitor, loadFundingMonitorState,
+  saveFundingMonitorState, recordFundingMonitor, validateMonitorOptions, FundingMonitorInputError,
+} from "./monitor.js";
+export type { FundingMonitorOptions, FundingMonitorState, FundingEvent } from "./monitor.js";
