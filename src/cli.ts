@@ -10,6 +10,10 @@ import type { FundingSnapshot } from "./types.js";
 import type { ExchangeId, RadarResult } from "./types.js";
 import { normaliseSymbols } from "./symbols.js";
 import { createFundingServer } from "./server.js";
+import {
+  analyseFundingRecordings, fundingRecordingToCsv, parseRecordingTime, FundingRecordingInputError,
+  type FundingRecordingOptions, type FundingRecordingSummary,
+} from "./recordings.js";
 import { formatError } from "./errors.js";
 import {
  createFundingMonitorState, evaluateFundingMonitor, loadFundingMonitorState,
@@ -33,6 +37,7 @@ class UsageError extends Error {
 }
 
 export interface CliOptions {
+  recording?: RecordingCliOptions;
   servePort?: number;
   host?: string;
   monitor?: FundingMonitorOptions;
@@ -65,12 +70,14 @@ const HELP_TEXT = [
   "  --days <n>          History for the last N days (1 to 90; enables --history)",
   "  --start <time>      Inclusive history start: YYYY-MM-DD (UTC) or ISO date-time with zone",
   "  --end <time>        Inclusive history end: YYYY-MM-DD (UTC) or ISO date-time with zone",
-  "  --csv               Export historical funding records as CSV (enables --history)",
+  "  --csv               Export historical funding records as CSV (enables --history unless analysing a recording)",
   "  --alert-funding <pct>  Notify when absolute annualised funding reaches this percentage",
   "  --alert-spread <pct>   Notify when the annualised cross-exchange spread reaches this value",
   "  --alert-reversals      Notify when funding changes between positive and negative",
   "  --state <file>         Save monitor state between runs",
   "  --record <file>        Append monitor snapshots and events to an NDJSON file",
+  "  --analyse-recording <file>  Summarise an NDJSON recording offline; combine with --json or --csv",
+  "  --max-gap <seconds> Maximum gap included in recorded time-weighted estimates (default: 300)",
   "  --watch <seconds>   Refresh continuously every N seconds (minimum 5; server default 30)",
   "  --serve <port>      Start the web dashboard, HTTP API and live event stream (0 chooses a port)",
   "  --host <address>    Server listening address (default: 127.0.0.1)",
@@ -105,7 +112,71 @@ function parseExchangeList(rawValue: string): ExchangeId[] {
   return Array.from(new Set(parts)) as ExchangeId[];
 }
 
+export interface RecordingCliOptions extends FundingRecordingOptions {
+  file: string;
+}
+
 export function parseArgs(argv: string[]): CliOptions {
+  const hasRecording = argv.some((a) => /^--(analyse-recording|max-gap)(=|$)/.test(a));
+  if (hasRecording && !argv.includes("--help") && !argv.includes("-h")) {
+    const values = new Map<string, string>();
+    const symbols: string[] = [];
+    let json = false;
+    let csv = false;
+    for (let i = 0; i < argv.length; i++) {
+      const arg = argv[i]!;
+      if (arg === "--json") { json = true; continue; }
+      if (arg === "--csv") { csv = true; continue; }
+      if (arg.startsWith("-")) {
+        const eq = arg.indexOf("=");
+        const flag = eq < 0 ? arg : arg.slice(0, eq);
+        if (!["--analyse-recording", "--max-gap", "--exchanges", "--start", "--end"].includes(flag)) {
+          throw new UsageError(flag + " cannot be used with --analyse-recording");
+        }
+        if (values.has(flag)) throw new UsageError("Repeated option: " + flag);
+        const value = eq < 0 ? argv[++i] : arg.slice(eq + 1);
+        if (!value || (eq < 0 && value.startsWith("--"))) throw new UsageError(flag + " requires a value");
+        values.set(flag, value);
+      } else {
+        symbols.push(arg);
+      }
+    }
+    const file = values.get("--analyse-recording");
+    if (!file) throw new UsageError("--max-gap requires --analyse-recording");
+    if (json && csv) throw new UsageError("Use either --csv or --json, not both");
+    const recording: RecordingCliOptions = { file };
+    const filteredSymbols = normaliseSymbols(symbols);
+    if (symbols.length && !filteredSymbols.length) throw new UsageError("No symbols specified");
+    if (filteredSymbols.length) recording.symbols = filteredSymbols;
+    const exchangeRaw = values.get("--exchanges");
+    if (exchangeRaw !== undefined) recording.exchanges = parseExchangeList(exchangeRaw);
+    try {
+      const start = values.get("--start");
+      const end = values.get("--end");
+      if (start !== undefined) recording.start = start;
+      if (end !== undefined) recording.end = end;
+      const a = start !== undefined ? parseRecordingTime(start, "--start") : -Infinity;
+      const b = end !== undefined ? parseRecordingTime(end, "--end", true) : Infinity;
+      if (a > b) throw new FundingRecordingInputError("--start must not be after --end");
+      const gap = values.get("--max-gap");
+      if (gap !== undefined) {
+        const n = Number(gap);
+        if (!Number.isFinite(n) || n <= 0) throw new FundingRecordingInputError("--max-gap must be a positive finite number of seconds");
+        recording.maxGapSec = n;
+      }
+    } catch (error) {
+      throw new UsageError(formatError(error));
+    }
+    return {
+      recording, symbols: filteredSymbols, exchanges: recording.exchanges,
+      json, basis: false, ...(csv ? { csv: true } : {}),
+      watchSec: 0, timeoutMs: 12_000, showHelp: false, showVersion: false,
+    };
+  }
+  return parseLiveArgs(argv);
+}
+
+function parseLiveArgs(argv: string[]): CliOptions {
   const rawSymbols: string[] = [];
   let exchanges: ExchangeId[] | undefined;
   let json = false;
@@ -461,6 +532,46 @@ async function runMonitor(opts: CliOptions, options: FundingMonitorOptions): Pro
 }
 
 async function runOnce(opts: CliOptions): Promise<void> {
+  if (opts.recording) {
+    const { file, ...filters } = opts.recording;
+    let result: FundingRecordingSummary;
+    try {
+      result = await analyseFundingRecordings(file, filters);
+    } catch (error) {
+      if (error instanceof FundingRecordingInputError) throw new UsageError(error.message);
+      throw error;
+    }
+    if (opts.csv) process.stdout.write(fundingRecordingToCsv(result));
+    else if (opts.json) console.log(JSON.stringify(result, null, 2));
+    else {
+      console.log("Recorded funding (" + (result.firstObservedAt ?? "no data") + " to " +
+        (result.lastObservedAt ?? "no data") + "), " + result.polls + " poll(s)");
+      if (result.markets.length) {
+        const columns = ["SYMBOL", "EXCHANGE", "CONTRACT", "POLLS", "MEAN APR", "TIME-WTD APR", "MIN APR", "MAX APR", "CHANGE", "REVERSALS", "GAPS"];
+        const data = result.markets.map((m) => [
+          m.symbol, m.exchange, m.contract, String(m.observations), formatPct(m.meanAprPct, 2),
+          m.timeWeightedAprPct === null ? "-" : formatPct(m.timeWeightedAprPct, 2),
+          formatPct(m.minAprPct, 2), formatPct(m.maxAprPct, 2), formatPct(m.changeAprPct, 2),
+          String(m.reversals), String(m.gapCount),
+        ]);
+        const widths = columns.map((c, i) => Math.max(c.length, ...data.map((r) => r[i]!.length)));
+        for (const row of [columns, ...data]) console.log(row.map((v, i) => pad(v, widths[i]!)).join("  ").trimEnd());
+      } else console.log("No matching recorded funding data.");
+      if (result.spreads.length) {
+        console.log("");
+        for (const s of result.spreads) {
+          console.log(s.symbol + " spread: mean " + s.meanAprSpreadPct.toFixed(2) +
+            ", maximum " + s.maxAprSpreadPct.toFixed(2) + " annualised percentage points (" + s.maxObservedAt + ")");
+        }
+      }
+      console.log("");
+      console.log("Recorded alerts: " + result.events.triggered + " triggered, " +
+        result.events.resolved + " resolved, " + result.events.reversal + " reversal(s).");
+      for (const e of result.venueErrors) console.log("  " + e.exchange + ": " + e.count + " failed poll(s)");
+    }
+    if (!opts.json) for (const warning of result.warnings) console.error("Warning: " + warning);
+    return;
+  }
   if (opts.monitor) return runMonitor(opts, opts.monitor);
   if (opts.history) {
     let result: FundingHistoryResult;

@@ -28,3 +28,5 @@ export {
 export type { FundingMonitorOptions, FundingMonitorState, FundingEvent } from "./monitor.js";
 export { createFundingServer, fundingSnapshotsToCsv } from "./server.js";
 export type { FundingServer, FundingServerOptions, FundingServerData, FundingTimelinePoint } from "./server.js";
+export { analyseFundingRecordings, fundingRecordingToCsv, FundingRecordingInputError } from "./recordings.js";
+export type { FundingRecordingOptions, FundingRecordingSummary, RecordedMarketSummary, RecordedSpreadSummary } from "./recordings.js";

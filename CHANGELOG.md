@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added offline analysis of NDJSON funding recordings with time-weighted statistics, gap detection, spread summaries and JSON or CSV export (`--analyse-recording`, `analyseFundingRecordings()`).
+
 - Added a web dashboard, read-only HTTP API and Server-Sent Events for live funding, spot-perp basis, recent polls and settled history (`--serve`, `createFundingServer()`).
 
 - Added funding threshold, cross-exchange spread and sign reversal alerts with persistent state and NDJSON recordings.

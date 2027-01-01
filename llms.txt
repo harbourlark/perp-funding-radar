@@ -34,6 +34,7 @@ node dist/cli.js BTC ETH SOL
 - `--basis`: add spot-perp basis per exchange.
 - `--history`: settled funding history (default: last 7 days). `--days <n>` selects 1 to 90 days; `--start <time>` and `--end <time>` set an inclusive range using UTC dates or ISO date-times with a zone. `--csv` exports historical records. Coinbase history uses global perpetual markets such as `BTC_USDC-PERPETUAL`.
 - `--alert-funding <pct>`, `--alert-spread <pct>` and `--alert-reversals`: monitor funding transitions; `--state <file>` persists state and `--record <file>` appends NDJSON recordings.
+- `--analyse-recording <file>`: analyse an NDJSON funding recording offline (current source). Supports symbol, `--exchanges`, `--start`, `--end`, `--max-gap`, `--json` and `--csv`; library export: `analyseFundingRecordings()`.
 - `--watch <seconds>` or `--watch=<seconds>`: refresh continuously (minimum 5).
 - `--serve <port>`: start the web dashboard, HTTP API and Server-Sent Events stream; `--host <address>` sets the listening address (default `127.0.0.1`). Endpoints: `/api/funding`, `/api/basis`, `/api/timeline`, `/api/history`, `/api/events` and `/health`. Available from the current source; library export: `createFundingServer()`.
 - `--timeout <ms>` or `--timeout=<ms>`: per-exchange timeout (default 12000, minimum 500).
@@ -84,6 +85,7 @@ const history = await fetchFundingHistory({ symbols: ["BTC"], days: 30 });
 - `src/spot.ts`: Spot reference price fetchers
 - `src/server.ts`: Web dashboard, HTTP API and live event stream
 - `src/dashboard.ts`: Built-in browser dashboard assets
+- `src/recordings.ts`: Offline analysis of recorded funding data
 - `src/cli.ts`: Terminal and JSON CLI interface
 
 ## Active Siebly TypeScript SDKs (all 10)

@@ -520,6 +520,22 @@ perp-funding-radar BTC ETH --alert-funding 20 --alert-spread 15 --alert-reversal
 
 Missing data from a failed exchange does not resolve an active alert. The library exports `createFundingMonitorState()`, `evaluateFundingMonitor()`, `loadFundingMonitorState()`, `saveFundingMonitorState()` and `recordFundingMonitor()` for the same workflow.
 
+### Analyse recorded funding
+
+Available from the current source, this offline command reads one recording without contacting any exchange. With no symbols, it includes every recorded market.
+
+```sh
+node dist/cli.js --analyse-recording data/funding.ndjson
+node dist/cli.js BTC --analyse-recording data/funding.ndjson --exchanges hyperliquid,binance --json
+node dist/cli.js --analyse-recording data/funding.ndjson --start 2026-12-30 --end 2026-12-31 --csv > data/summary.csv
+```
+
+The report includes mean, minimum, maximum and time-weighted annualised funding, sign reversals, cross-exchange spreads, recorded alerts and exchange errors. Filter by symbols, `--exchanges`, `--start` and `--end`. A date used as `--end` includes that entire UTC day.
+
+Each observation is carried forward until the next observation of the same market. Gaps longer than `--max-gap` seconds (default 300) are excluded from time-weighted averages and estimated funding. Set `--max-gap` higher than your recording interval. Estimated funding is derived from sampled rates; use `--history` for settled funding rates. The file is streamed, and an incomplete final line without a newline is ignored with a warning.
+
+In TypeScript, `analyseFundingRecordings()` accepts one file or several chronological files, which is useful for rotated recordings. `fundingRecordingToCsv()` converts the market summaries to CSV.
+
 ## Web dashboard and HTTP API
 
 The server is available when running from source (see "Quick start from source"). It serves a self-contained dashboard with live funding, spot-perp basis, a chart of recent polls, settled funding history and CSV downloads.
