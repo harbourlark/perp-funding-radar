@@ -26,3 +26,5 @@ export {
   saveFundingMonitorState, recordFundingMonitor, validateMonitorOptions, FundingMonitorInputError,
 } from "./monitor.js";
 export type { FundingMonitorOptions, FundingMonitorState, FundingEvent } from "./monitor.js";
+export { createFundingServer, fundingSnapshotsToCsv } from "./server.js";
+export type { FundingServer, FundingServerOptions, FundingServerData, FundingTimelinePoint } from "./server.js";

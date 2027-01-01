@@ -35,6 +35,7 @@ node dist/cli.js BTC ETH SOL
 - `--history`: settled funding history (default: last 7 days). `--days <n>` selects 1 to 90 days; `--start <time>` and `--end <time>` set an inclusive range using UTC dates or ISO date-times with a zone. `--csv` exports historical records. Coinbase history uses global perpetual markets such as `BTC_USDC-PERPETUAL`.
 - `--alert-funding <pct>`, `--alert-spread <pct>` and `--alert-reversals`: monitor funding transitions; `--state <file>` persists state and `--record <file>` appends NDJSON recordings.
 - `--watch <seconds>` or `--watch=<seconds>`: refresh continuously (minimum 5).
+- `--serve <port>`: start the web dashboard, HTTP API and Server-Sent Events stream; `--host <address>` sets the listening address (default `127.0.0.1`). Endpoints: `/api/funding`, `/api/basis`, `/api/timeline`, `/api/history`, `/api/events` and `/health`. Available from the current source; library export: `createFundingServer()`.
 - `--timeout <ms>` or `--timeout=<ms>`: per-exchange timeout (default 12000, minimum 500).
 - `-v, --version`, `-h, --help`.
 - Exit codes: 0 finished (failed venues are listed, others still shown), 1 unexpected failure, 2 usage error.
@@ -81,6 +82,8 @@ const history = await fetchFundingHistory({ symbols: ["BTC"], days: 30 });
 - `src/radar.ts`: Cross-exchange funding rate normalisation and annualised APR comparison
 - `src/basis.ts`: Perpetual vs spot basis helpers
 - `src/spot.ts`: Spot reference price fetchers
+- `src/server.ts`: Web dashboard, HTTP API and live event stream
+- `src/dashboard.ts`: Built-in browser dashboard assets
 - `src/cli.ts`: Terminal and JSON CLI interface
 
 ## Active Siebly TypeScript SDKs (all 10)

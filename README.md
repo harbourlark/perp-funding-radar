@@ -100,6 +100,8 @@ npm run smoke
 | `--end <time>` | Inclusive history end: `YYYY-MM-DD` (UTC) or ISO date-time with zone | Now |
 | `--csv` | Export individual historical funding records as CSV; enables history mode | `false` |
 | `--watch <seconds>` | Refresh continuously every N seconds (minimum `5`) | Off |
+| `--serve <port>` | Start the web dashboard, HTTP API and live event stream (requires running from source) | Off |
+| `--host <address>` | Server listening address; requires `--serve` | `127.0.0.1` |
 | `--timeout <ms>` | Per-exchange request timeout in milliseconds (minimum `500`) | `12000` |
 | `-v, --version` | Print the package version | - |
 | `-h, --help` | Show help text | - |
@@ -517,6 +519,54 @@ perp-funding-radar BTC ETH --alert-funding 20 --alert-spread 15 --alert-reversal
 - `--record <file>`: append each result and its events to an NDJSON file. With `--json`, monitor output is one JSON object per line.
 
 Missing data from a failed exchange does not resolve an active alert. The library exports `createFundingMonitorState()`, `evaluateFundingMonitor()`, `loadFundingMonitorState()`, `saveFundingMonitorState()` and `recordFundingMonitor()` for the same workflow.
+
+## Web dashboard and HTTP API
+
+The server is available when running from source (see "Quick start from source"). It serves a self-contained dashboard with live funding, spot-perp basis, a chart of recent polls, settled funding history and CSV downloads.
+
+\`\`\`bash
+node dist/cli.js BTC ETH SOL --serve 8787 --watch 30
+# open http://127.0.0.1:8787/
+curl 'http://127.0.0.1:8787/api/funding?symbols=BTC&exchanges=hyperliquid,binance'
+curl 'http://127.0.0.1:8787/api/funding?symbols=ETH&format=csv' -o funding.csv
+curl 'http://127.0.0.1:8787/api/history?symbols=BTC&days=7'
+curl -N http://127.0.0.1:8787/api/events
+\`\`\`
+
+| Endpoint | Description |
+| --- | --- |
+| \`/\` | Browser dashboard |
+| \`/api/config\` | Configured symbols, exchanges and polling interval |
+| \`/api/funding\` | Funding snapshots and cross-exchange spreads; add \`format=csv\` for CSV |
+| \`/api/basis\` | Spot-perp basis |
+| \`/api/timeline\` | Recent observed polls, oldest first; \`limit\` returns the last N points |
+| \`/api/history\` | Settled funding for one \`symbols\` value; \`days\` is 1 to 90 (default 7), with optional \`format=csv\` |
+| \`/api/events\` | Server-Sent Events: \`snapshot\` events contain current data; \`unavailable\` reports that no data is available |
+| \`/health\` | 200 when a snapshot exists (status \`ok\` or \`degraded\`), otherwise 503 |
+
+The data endpoints accept comma-separated \`symbols\` and \`exchanges\` filters. Filters must be subsets of the markets configured at startup. Funding spreads are recalculated for the selected exchanges.
+
+All dashboard and API clients share one poll every 30 seconds by default. Use \`--watch\` to change the interval (5 to 86400 seconds). History is fetched on demand and cached for five minutes, or 30 seconds when some venues report errors. The server keeps the latest 120 polls in memory; restarting clears them. If every venue fails, the previous snapshot remains available with \`stale: true\`. Invalid requests return 400, and only GET and HEAD are supported.
+
+The server listens on \`127.0.0.1\` by default. Use \`--host <address>\` to bind another interface. The server has no authentication, so place an authenticating reverse proxy in front of it before exposing it to other users. \`--serve 0\` selects an available port. Stop the server with Ctrl+C.
+
+Embed the server in a TypeScript application:
+
+\`\`\`typescript
+import { createFundingServer } from "perp-funding-radar";
+
+const app = createFundingServer({
+  symbols: ["BTC", "ETH", "xyz:TSLA"],
+  intervalSec: 30,
+  timelineSize: 240,
+});
+app.server.listen(8787, "127.0.0.1");
+
+// Later, close the listener and all event streams:
+// await app.close();
+\`\`\`
+
+Setting \`intervalSec: 0\` disables background polling; API requests then refresh data when the cached result is at least 30 seconds old.
 
 ## Programmatic TypeScript API
 

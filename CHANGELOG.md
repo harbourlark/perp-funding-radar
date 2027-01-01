@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added a web dashboard, read-only HTTP API and Server-Sent Events for live funding, spot-perp basis, recent polls and settled history (`--serve`, `createFundingServer()`).
+
 - Added funding threshold, cross-exchange spread and sign reversal alerts with persistent state and NDJSON recordings.
 
 - Added historical funding rates across all 10 exchanges (`--history`, `--days`, `--start`, `--end`, `fetchFundingHistory()`), with automatic pagination, cumulative and daily UTC summaries, incomplete-data warnings, and JSON or CSV export.

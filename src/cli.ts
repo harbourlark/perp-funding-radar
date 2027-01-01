@@ -9,6 +9,7 @@ import { fetchBasis, type BasisRow } from "./basis.js";
 import type { FundingSnapshot } from "./types.js";
 import type { ExchangeId, RadarResult } from "./types.js";
 import { normaliseSymbols } from "./symbols.js";
+import { createFundingServer } from "./server.js";
 import { formatError } from "./errors.js";
 import {
  createFundingMonitorState, evaluateFundingMonitor, loadFundingMonitorState,
@@ -32,6 +33,8 @@ class UsageError extends Error {
 }
 
 export interface CliOptions {
+  servePort?: number;
+  host?: string;
   monitor?: FundingMonitorOptions;
   stateFile?: string;
   recordFile?: string;
@@ -68,7 +71,9 @@ const HELP_TEXT = [
   "  --alert-reversals      Notify when funding changes between positive and negative",
   "  --state <file>         Save monitor state between runs",
   "  --record <file>        Append monitor snapshots and events to an NDJSON file",
-  "  --watch <seconds>   Refresh continuously every N seconds (minimum 5)",
+  "  --watch <seconds>   Refresh continuously every N seconds (minimum 5; server default 30)",
+  "  --serve <port>      Start the web dashboard, HTTP API and live event stream (0 chooses a port)",
+  "  --host <address>    Server listening address (default: 127.0.0.1)",
   "  --timeout <ms>      Per-exchange request timeout in milliseconds (default: 12000)",
   "  -v, --version       Print version number",
   "  -h, --help          Show this help text",
@@ -78,6 +83,7 @@ const HELP_TEXT = [
   "  perp-funding-radar BTC --exchanges=hyperliquid,binance,okx --json",
   "  perp-funding-radar ETH SOL --watch 30 --timeout 15000",
   "  perp-funding-radar BTC --history --days 30",
+  "  perp-funding-radar BTC ETH SOL --serve 8787 --watch 30",
   "  perp-funding-radar BTC --start 2026-01-01 --end 2026-01-08 --csv",
 ].join("\n");
 
@@ -114,6 +120,8 @@ export function parseArgs(argv: string[]): CliOptions {
   const monitor: FundingMonitorOptions = {};
   let stateFile: string | undefined;
   let recordFile: string | undefined;
+  let servePort: number | undefined;
+  let host: string | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -193,6 +201,19 @@ export function parseArgs(argv: string[]): CliOptions {
         if (flag === "--alert-funding") monitor.fundingApr = n;
         else monitor.spreadApr = n;
       }
+    } else if (/^--(serve|host)(=|$)/.test(arg)) {
+      const eq = arg.indexOf("=");
+      const flag = eq < 0 ? arg : arg.slice(0, eq);
+      const value = eq < 0 ? argv[++i] : arg.slice(eq + 1);
+      if (!value || (eq < 0 && value.startsWith("-"))) throw new UsageError(flag + " requires a value");
+      if (flag === "--serve") {
+        if (!/^\d+$/.test(value) || Number(value) > 65535) {
+          throw new UsageError("--serve must be an integer port between 0 and 65535");
+        }
+        servePort = Number(value);
+      } else {
+        host = value;
+      }
     } else if (arg === "--alert-reversals") {
       monitor.reversals = true;
     } else if (arg.startsWith("-")) {
@@ -204,6 +225,13 @@ export function parseArgs(argv: string[]): CliOptions {
   }
 
   const monitoring = Object.keys(monitor).length > 0;
+  if (host !== undefined && servePort === undefined) throw new UsageError("--host requires --serve");
+  if (servePort !== undefined) {
+    if (history || basis || csv || json || monitoring || stateFile || recordFile) {
+      throw new UsageError("--serve provides live funding, basis and history; it cannot be combined with other output modes");
+    }
+    if (watchSec > 86_400) throw new UsageError("--watch cannot exceed 86400 seconds in server mode");
+  }
   if (monitoring && (history || basis || csv)) {
     throw new UsageError("Monitoring cannot be combined with history, --basis or --csv");
   }
@@ -224,6 +252,7 @@ export function parseArgs(argv: string[]): CliOptions {
   }
 
   return {
+    ...(servePort !== undefined ? { servePort, host: host ?? "127.0.0.1" } : {}),
     ...(history ? { history: historyRange } : {}),
     ...(csv ? { csv: true } : {}),
     ...(monitoring ? { monitor, stateFile, recordFile } : {}),
@@ -492,6 +521,32 @@ async function main(): Promise<void> {
   }
   if (opts.showVersion) {
     console.log(VERSION);
+    return;
+  }
+
+  if (opts.servePort !== undefined) {
+    const app = createFundingServer({
+      symbols: opts.symbols, exchanges: opts.exchanges, timeoutMs: opts.timeoutMs,
+      intervalSec: opts.watchSec || 30,
+    });
+    const host = opts.host ?? "127.0.0.1";
+    await new Promise<void>((done, reject) => {
+      app.server.once("error", reject);
+      app.server.listen(opts.servePort, host, () => {
+        app.server.off("error", reject);
+        done();
+      });
+    });
+    app.server.on("error", (error) => {
+      console.error(formatError(error));
+      void app.close().finally(() => process.exit(1));
+    });
+    const address = app.server.address();
+    const port = address && typeof address === "object" ? address.port : opts.servePort;
+    const displayHost = host.includes(":") ? "[" + host + "]" : host;
+    console.log("Perp Funding Radar dashboard: http://" + displayHost + ":" + port + "/");
+    process.once("SIGINT", () => { void app.close(); });
+    process.once("SIGTERM", () => { void app.close(); });
     return;
   }
 
