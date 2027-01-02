@@ -504,6 +504,32 @@ for (const series of history.series) {
 }
 ```
 
+## Funding estimates for long and short positions
+
+Estimate funding payments and receipts for positions on any of the ten exchanges. No API keys are required.
+
+```sh
+node dist/cli.js --position hyperliquid:BTC:long:10000 --position binance:BTC:short:10000 --horizon 24
+node dist/cli.js --position hyperliquid:BTC:long:10000 --compare --exchanges binance,bybit,okx --json
+node dist/cli.js --position hyperliquid:xyz:TSLA:short:1000 --horizon 8 --csv
+node dist/cli.js --positions positions.json --history --days 7 --json
+```
+
+Each `--position` takes `exchange:symbol:side:notional`. The side is `long` or `short`, and notional is the position value in the contract's quote currency. Repeat the option for up to 100 positions, or pass `--positions` with a JSON file:
+
+```json
+[
+  {"exchange": "hyperliquid", "symbol": "BTC", "side": "long", "notional": 10000},
+  {"exchange": "binance", "symbol": "BTC", "side": "short", "notional": 10000}
+]
+```
+
+Live estimates use current rates and each contract's funding interval to calculate a time-proportional amount over `--horizon` hours (default 24). JSON and CSV also include the projected settlements when the exchange supplies a future funding time. These settlement counts assume that the funding interval stays unchanged. Add `--history` to apply settled funding rates from a past period instead; `--days`, `--start` and `--end` work as they do for other history queries.
+
+Positive amounts are received and negative amounts are paid. Estimates assume constant position values and exclude trading commissions and price changes. Totals add the amounts without converting between quote currencies, so use positions with the same quote currency when combining them. `--compare` calculates each position on other exchanges; comparison rows are excluded from totals. If any data is missing or incomplete, the command prints the available results and exits with code 1.
+
+In TypeScript, `fetchFundingPositions()` retrieves the data and calculates the report. `estimateFundingPositions()` and `estimateHistoricalFundingPositions()` accept data you have already retrieved, and `fundingPositionsToCsv()` exports the result. See [Siebly](https://siebly.com/) and the [Hyperliquid funding rate API guide](https://docs.siebly.com/hyperliquid/guides/hyperliquid-funding-rate-api.html).
+
 ## Funding alerts and recordings
 
 Monitor live funding across any of the ten exchanges. Events are emitted when a condition starts or ends, so a rate that remains above a threshold does not produce repeated alerts.

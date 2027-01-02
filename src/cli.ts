@@ -1,5 +1,10 @@
 #!/usr/bin/env node
 import { realpathSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import {
+  fetchFundingPositions, fundingPositionsToCsv, parseFundingPosition, validateFundingPositions,
+  FundingPositionInputError, type FundingPosition, type FundingPositionOptions,
+} from "./positions.js";
 import { resolve } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -37,6 +42,7 @@ class UsageError extends Error {
 }
 
 export interface CliOptions {
+  positionEstimate?: { options: FundingPositionOptions; file?: string };
   recording?: RecordingCliOptions;
   servePort?: number;
   host?: string;
@@ -81,6 +87,10 @@ const HELP_TEXT = [
   "  --watch <seconds>   Refresh continuously every N seconds (minimum 5; server default 30)",
   "  --serve <port>      Start the web dashboard, HTTP API and live event stream (0 chooses a port)",
   "  --host <address>    Server listening address (default: 127.0.0.1)",
+  "  --position <spec>   Estimate funding for exchange:symbol:long|short:notional (repeatable)",
+  "  --positions <file>  Read positions from a JSON array; supports --history, --json and --csv",
+  "  --horizon <hours>   Projection period for position estimates (default 24)",
+  "  --compare           Also estimate each position on other exchanges",
   "  --timeout <ms>      Per-exchange request timeout in milliseconds (default: 12000)",
   "  -v, --version       Print version number",
   "  -h, --help          Show this help text",
@@ -117,6 +127,83 @@ export interface RecordingCliOptions extends FundingRecordingOptions {
 }
 
 export function parseArgs(argv: string[]): CliOptions {
+  const hasPositions = argv.some((a) => /^--(position|positions|horizon|compare)(=|$)/.test(a));
+  if (hasPositions && !argv.includes("--help") && !argv.includes("-h")) {
+    const positions: FundingPosition[] = [];
+    const values = new Map<string, string>();
+    const flags = new Set<string>();
+    try {
+      for (let i = 0; i < argv.length; i++) {
+        const arg = argv[i]!;
+        const eq = arg.indexOf("=");
+        const flag = eq < 0 ? arg : arg.slice(0, eq);
+        if (["--json", "--csv", "--history", "--compare"].includes(arg)) {
+          flags.add(arg);
+          continue;
+        }
+        if (!["--position", "--positions", "--horizon", "--exchanges", "--days", "--start", "--end", "--timeout"].includes(flag)) {
+          throw new UsageError(arg + " cannot be used with position funding estimates; specify symbols inside each position");
+        }
+        const value = eq < 0 ? argv[++i] : arg.slice(eq + 1);
+        if (!value || (eq < 0 && value.startsWith("--"))) throw new UsageError(flag + " requires a value");
+        if (flag === "--position") {
+          positions.push(parseFundingPosition(value));
+        } else {
+          if (values.has(flag)) throw new UsageError("Repeated option: " + flag);
+          values.set(flag, value);
+        }
+      }
+      if (flags.has("--json") && flags.has("--csv")) throw new UsageError("Use either --csv or --json, not both");
+      const file = values.get("--positions");
+      if (!file && positions.length === 0) throw new UsageError("Provide --position or --positions");
+      const options: FundingPositionOptions = {
+        positions,
+        compare: flags.has("--compare"),
+      };
+      if (options.compare && values.has("--exchanges")) options.exchanges = parseExchangeList(values.get("--exchanges")!);
+      else if (values.has("--exchanges")) throw new UsageError("--exchanges requires --compare when estimating positions");
+      if (values.has("--horizon")) {
+        const raw = values.get("--horizon")!;
+        const h = Number(raw);
+        if (!Number.isFinite(h) || h <= 0 || h > 8760) throw new UsageError("--horizon must be greater than 0 and no more than 8760 hours");
+        options.horizonHours = h;
+      }
+      if (flags.has("--history") || ["--days", "--start", "--end"].some((f) => values.has(f))) {
+        if (options.horizonHours !== undefined) throw new UsageError("--horizon cannot be used with historical funding");
+        options.history = {};
+        if (values.has("--days")) {
+          const raw = values.get("--days")!;
+          if (!/^\d+$/.test(raw) || Number(raw) < 1 || Number(raw) > 90) throw new UsageError("--days must be an integer between 1 and 90");
+          options.history.days = Number(raw);
+        }
+        if (values.has("--start")) options.history.start = values.get("--start")!;
+        if (values.has("--end")) options.history.end = values.get("--end")!;
+        try {
+          resolveHistoryRange(options.history);
+        } catch (error) {
+          throw new UsageError(formatError(error));
+        }
+      }
+      let timeoutMs = 12_000;
+      if (values.has("--timeout")) {
+        timeoutMs = Number(values.get("--timeout"));
+        if (!Number.isFinite(timeoutMs) || timeoutMs < 500) throw new UsageError("--timeout must be a number of milliseconds >= 500");
+        options.timeoutMs = timeoutMs;
+      }
+      if (!file) validateFundingPositions(positions);
+      else if (positions.length) throw new UsageError("Use either --position or --positions, not both");
+      return {
+        positionEstimate: { options, ...(file ? { file } : {}) },
+        symbols: [...new Set(positions.map((p) => p.symbol))],
+        json: flags.has("--json"), basis: false,
+        ...(flags.has("--csv") ? { csv: true } : {}),
+        watchSec: 0, timeoutMs, showHelp: false, showVersion: false,
+      };
+    } catch (error) {
+      if (error instanceof FundingPositionInputError) throw new UsageError(error.message);
+      throw error;
+    }
+  }
   const hasRecording = argv.some((a) => /^--(analyse-recording|max-gap)(=|$)/.test(a));
   if (hasRecording && !argv.includes("--help") && !argv.includes("-h")) {
     const values = new Map<string, string>();
@@ -632,6 +719,52 @@ async function main(): Promise<void> {
   }
   if (opts.showVersion) {
     console.log(VERSION);
+    return;
+  }
+
+  if (opts.positionEstimate) {
+    try {
+      const { options, file } = opts.positionEstimate;
+      if (file) {
+        let input: unknown;
+        try {
+          input = JSON.parse(await readFile(file, "utf8"));
+        } catch (error) {
+          throw new UsageError("Could not read positions file " + file + ": " + formatError(error));
+        }
+        options.positions = validateFundingPositions(input as FundingPosition[]);
+      }
+      const report = await fetchFundingPositions(options);
+      for (const error of report.errors) console.error("Warning: " + error.exchange + ": " + error.message);
+      for (const warning of report.warnings) console.error("Warning: " + warning);
+      if (!report.complete) process.exitCode = 1;
+      if (opts.json) {
+        console.log(JSON.stringify(report, null, 2));
+      } else if (opts.csv) {
+        process.stdout.write(fundingPositionsToCsv(report));
+      } else {
+        console.log(report.mode === "history"
+          ? "Estimated funding from settled rates: " + report.start + " to " + report.end
+          : "Estimated funding at current rates over " + report.horizonHours + " hours");
+        const rows: string[][] = [["POSITION", "EXCHANGE", "SYMBOL", "SIDE", "NOTIONAL", "ESTIMATED FUNDING", "NEXT SETTLEMENT (UTC)"]];
+        const amount = (n: number | null): string => n === null ? "unavailable" : n.toFixed(4);
+        report.positions.forEach((p, i) => {
+          [p.estimate, ...p.alternatives].forEach((e, j) => {
+            rows.push([String(i + 1) + (j ? " (compare)" : ""), e.exchange, p.symbol, p.side, p.notional.toFixed(2), amount(e.estimatedFunding), e.nextFundingTime ?? "-"]);
+          });
+        });
+        const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => r[i]!.length)));
+        for (const row of rows) console.log(row.map((v, i) => v.padEnd(widths[i]!)).join("  ").trimEnd());
+        console.log("");
+        console.log("Net estimated funding: " + report.netEstimatedFunding.toFixed(4) +
+          " (received " + report.totalReceived.toFixed(4) + ", paid " + report.totalPaid.toFixed(4) + ")");
+        console.log("Positive amounts are received; negative amounts are paid. Amounts are in quote currency and assume constant position values.");
+        if (!report.complete) console.log("Some data is missing or incomplete; totals include available position estimates only and exclude comparison rows.");
+      }
+    } catch (error) {
+      if (error instanceof FundingPositionInputError) throw new UsageError(error.message);
+      throw error;
+    }
     return;
   }
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added live and historical funding estimates for long and short positions across all 10 exchanges, with comparisons between exchanges and JSON or CSV export (`--position`, `--positions`, `fetchFundingPositions()`).
+
 - Added offline analysis of NDJSON funding recordings with time-weighted statistics, gap detection, spread summaries and JSON or CSV export (`--analyse-recording`, `analyseFundingRecordings()`).
 
 - Added a web dashboard, read-only HTTP API and Server-Sent Events for live funding, spot-perp basis, recent polls and settled history (`--serve`, `createFundingServer()`).

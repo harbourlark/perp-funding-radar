@@ -30,3 +30,8 @@ export { createFundingServer, fundingSnapshotsToCsv } from "./server.js";
 export type { FundingServer, FundingServerOptions, FundingServerData, FundingTimelinePoint } from "./server.js";
 export { analyseFundingRecordings, fundingRecordingToCsv, FundingRecordingInputError } from "./recordings.js";
 export type { FundingRecordingOptions, FundingRecordingSummary, RecordedMarketSummary, RecordedSpreadSummary } from "./recordings.js";
+export {
+  fetchFundingPositions, estimateFundingPositions, estimateHistoricalFundingPositions,
+  parseFundingPosition, validateFundingPositions, fundingPositionsToCsv, FundingPositionInputError,
+} from "./positions.js";
+export type { FundingPosition, FundingPositionOptions, FundingPositionEstimate, FundingPositionRow, FundingPositionReport } from "./positions.js";
