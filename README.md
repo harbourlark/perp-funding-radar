@@ -98,6 +98,7 @@ npm run smoke
 | `--days <n>` | History for the last N days (1 to 90); enables history mode | `7` |
 | `--start <time>` | Inclusive history start: `YYYY-MM-DD` (UTC) or ISO date-time with zone | Calculated from `--days` |
 | `--end <time>` | Inclusive history end: `YYYY-MM-DD` (UTC) or ISO date-time with zone | Now |
+| `--stability` | Analyse daily historical funding variability, sign changes and pairwise differences over full UTC days; supports `--json` and `--csv` | Off |
 | `--csv` | Export individual historical funding records as CSV; enables history mode | `false` |
 | `--watch <seconds>` | Refresh continuously every N seconds (minimum `5`) | Off |
 | `--serve <port>` | Start the web dashboard, HTTP API and live event stream (requires running from source) | Off |
@@ -504,6 +505,27 @@ for (const series of history.series) {
 }
 ```
 
+## Funding stability across exchanges (`--stability`)
+
+`--stability` sums settled funding for each full UTC day and reports the mean, median, standard deviation, percentiles, positive and negative days, sign changes and the longest positive and negative streaks. It uses the same historical funding data from all ten exchanges.
+
+```bash
+perp-funding-radar BTC ETH --stability --days 14
+perp-funding-radar BTC --stability --start 2026-12-01 --end 2026-12-15 --json
+perp-funding-radar BTC --stability --exchanges=hyperliquid,binance,okx --csv
+```
+
+By default, the report covers the seven full UTC days before today. Custom ranges are trimmed to full UTC days within the requested boundaries. A day without records is left blank and excluded from averages; streaks and sign changes do not span missing days.
+
+Each pair of exchanges is compared only on days when both have records. The difference is the first exchange's daily funding minus the second's. Consistency is the percentage of nonzero days on which this difference had the same sign as the cumulative difference. JSON includes all pairs and daily values; CSV contains one row per market and UTC day. The table shows the 20 pairs with the largest absolute annualised differences. Data comes from the Siebly SDKs listed at [siebly.io](https://siebly.io) and [siebly.com](https://siebly.com), including the [Hyperliquid SDK](https://docs.siebly.com/hyperliquid/).
+
+```typescript
+import { fetchFundingStability } from "perp-funding-radar";
+
+const report = await fetchFundingStability({ symbols: ["BTC"], days: 14 });
+console.table(report.pairs);
+```
+
 ## Funding estimates for long and short positions
 
 Estimate funding payments and receipts for positions on any of the ten exchanges. No API keys are required.
@@ -638,6 +660,7 @@ Exported symbols:
 - `computeBasis(snapshots, spots)`: pure basis calculation
 - `fetchFundingHistory(options?: FundingHistoryOptions): Promise<FundingHistoryResult>`: paginated settled funding history
 - `fundingHistoryToCsv(result)`: export historical funding records as CSV
+- `fetchFundingStability(options?: FundingStabilityOptions): Promise<FundingStabilityReport>`: daily funding variability, sign changes and pairwise comparisons
 - `toRate8h(rate, intervalHours)`: rescale an interval funding rate to 8 hours
 - `SPOT_FETCHERS`: per-exchange spot price fetchers
 - Types: `ExchangeId`, `FundingSnapshot`, `SymbolSpread`, `ExchangeError`, `RadarOptions`, `RadarResult`, `BasisRow`, `BasisResult`, `SpotPrice`

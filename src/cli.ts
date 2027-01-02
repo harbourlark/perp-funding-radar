@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { fetchFundingStability, fundingStabilityToCsv, resolveStabilityRange, type FundingStabilityOptions } from "./stability.js";
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import {
@@ -42,6 +43,7 @@ class UsageError extends Error {
 }
 
 export interface CliOptions {
+  stability?: FundingStabilityOptions;
   positionEstimate?: { options: FundingPositionOptions; file?: string };
   recording?: RecordingCliOptions;
   servePort?: number;
@@ -77,6 +79,7 @@ const HELP_TEXT = [
   "  --start <time>      Inclusive history start: YYYY-MM-DD (UTC) or ISO date-time with zone",
   "  --end <time>        Inclusive history end: YYYY-MM-DD (UTC) or ISO date-time with zone",
   "  --csv               Export historical funding records as CSV (enables --history unless analysing a recording)",
+  "  --stability         Analyse daily funding variability, sign changes and cross-exchange differences over full UTC days",
   "  --alert-funding <pct>  Notify when absolute annualised funding reaches this percentage",
   "  --alert-spread <pct>   Notify when the annualised cross-exchange spread reaches this value",
   "  --alert-reversals      Notify when funding changes between positive and negative",
@@ -127,6 +130,60 @@ export interface RecordingCliOptions extends FundingRecordingOptions {
 }
 
 export function parseArgs(argv: string[]): CliOptions {
+
+  if (argv.includes("--stability") && !argv.includes("--help") && !argv.includes("-h")) {
+    const values = new Map<string, string>();
+    const flags = new Set<string>();
+    const symbols: string[] = [];
+    for (let i = 0; i < argv.length; i++) {
+      const arg = argv[i]!;
+      if (arg === "--stability" || arg === "--json" || arg === "--csv") {
+        flags.add(arg);
+      } else if (arg.startsWith("-")) {
+        const eq = arg.indexOf("=");
+        const flag = eq < 0 ? arg : arg.slice(0, eq);
+        if (!["--exchanges", "--days", "--start", "--end", "--timeout"].includes(flag)) {
+          throw new UsageError(arg + " cannot be used with --stability");
+        }
+        if (values.has(flag)) throw new UsageError("Repeated option: " + flag);
+        const value = eq < 0 ? argv[++i] : arg.slice(eq + 1);
+        if (!value || (eq < 0 && value.startsWith("--"))) throw new UsageError(flag + " requires a value");
+        values.set(flag, value);
+      } else {
+        symbols.push(arg);
+      }
+    }
+    if (flags.has("--json") && flags.has("--csv")) throw new UsageError("Use either --csv or --json, not both");
+    const stability: FundingStabilityOptions = {};
+    const normalised = normaliseSymbols(symbols);
+    if (symbols.length && !normalised.length) throw new UsageError("No symbols specified");
+    if (normalised.length) stability.symbols = normalised;
+    const exchangeList = values.get("--exchanges");
+    if (exchangeList !== undefined) stability.exchanges = parseExchangeList(exchangeList);
+    const days = values.get("--days");
+    if (days !== undefined) {
+      if (!/^\d+$/.test(days)) throw new UsageError("--days must be an integer between 1 and 90");
+      stability.days = Number(days);
+    }
+    if (values.has("--start")) stability.start = values.get("--start")!;
+    if (values.has("--end")) stability.end = values.get("--end")!;
+    let timeoutMs = 12_000;
+    if (values.has("--timeout")) {
+      timeoutMs = Number(values.get("--timeout"));
+      if (!Number.isFinite(timeoutMs) || timeoutMs < 500) throw new UsageError("--timeout must be a number of milliseconds >= 500");
+      stability.timeoutMs = timeoutMs;
+    }
+    try {
+      resolveStabilityRange(stability);
+    } catch (error) {
+      throw new UsageError(formatError(error));
+    }
+    return {
+      stability, symbols: normalised, ...(stability.exchanges ? { exchanges: stability.exchanges } : {}),
+      json: flags.has("--json"), basis: false, ...(flags.has("--csv") ? { csv: true } : {}),
+      watchSec: 0, timeoutMs, showHelp: false, showVersion: false,
+    };
+  }
   const hasPositions = argv.some((a) => /^--(position|positions|horizon|compare)(=|$)/.test(a));
   if (hasPositions && !argv.includes("--help") && !argv.includes("-h")) {
     const positions: FundingPosition[] = [];
@@ -719,6 +776,46 @@ async function main(): Promise<void> {
   }
   if (opts.showVersion) {
     console.log(VERSION);
+    return;
+  }
+
+if (opts.stability) {
+    const report = await fetchFundingStability(opts.stability);
+    for (const error of report.errors) console.error("Warning: " + error.exchange + ": " + error.message);
+    for (const warning of report.warnings) console.error("Warning: " + warning);
+    if (!report.complete) process.exitCode = 1;
+    if (opts.json) {
+      console.log(JSON.stringify(report, null, 2));
+    } else if (opts.csv) {
+      process.stdout.write(fundingStabilityToCsv(report));
+    } else {
+      const pct = (v: number | null): string => v === null ? "-" : (v * 100).toFixed(4) + "%";
+      const num = (v: number | null): string => v === null ? "-" : v.toFixed(2);
+      const print = (rows: string[][]): void => {
+        const widths = rows[0]!.map((_, i) => Math.max(...rows.map((r) => r[i]!.length)));
+        for (const row of rows) console.log(row.map((v, i) => v.padEnd(widths[i]!)).join("  ").trimEnd());
+      };
+      console.log("Funding stability: " + report.start + " to " + report.end + " (end exclusive)");
+      print([
+        ["SYMBOL", "EXCHANGE", "DAYS", "MEAN DAILY", "DAILY STD DEV", "APR %", "+ DAYS", "- DAYS", "CHANGES", "+ STREAK", "- STREAK"],
+        ...report.markets.map((m) => [
+          m.symbol, m.exchange, m.observedDays + "/" + report.days, pct(m.meanDailyFundingRate),
+          pct(m.dailyStandardDeviation), num(m.annualisedAprPct), String(m.positiveDays),
+          String(m.negativeDays), String(m.signChanges), String(m.longestPositiveStreak), String(m.longestNegativeStreak),
+        ]),
+      ]);
+      console.log("");
+      console.log("Cross-exchange differences (first exchange minus second)");
+      const pairs = report.pairs.slice(0, 20);
+      print([
+        ["SYMBOL", "FIRST", "SECOND", "DAYS", "DIFFERENCE APR %", "CONSISTENCY %", "CHANGES", "CORRELATION"],
+        ...pairs.map((p) => [
+          p.symbol, p.firstExchange, p.secondExchange, String(p.commonDays), num(p.annualisedDifferencePct),
+          num(p.directionalConsistencyPct), String(p.signChanges), num(p.correlation),
+        ]),
+      ]);
+      if (pairs.length < report.pairs.length) console.log("Showing 20 of " + report.pairs.length + " pairs. Use --json to show all pairs.");
+    }
     return;
   }
 

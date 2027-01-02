@@ -114,4 +114,7 @@ Public market data requires no API keys, private keys or wallet credentials. Whe
 - Siebly Website: https://siebly.io and https://siebly.com
 
 ## Funding estimates for positions
+## Funding stability
+- `node dist/cli.js BTC --stability --days 14 --json` reports daily funding variability, sign changes, streaks and pairwise differences over full UTC days. Add `--csv` for daily values. Library: `fetchFundingStability()`.
+
 - `node dist/cli.js --position hyperliquid:BTC:long:10000 --position binance:BTC:short:10000 --horizon 24 --json` estimates funding for long and short positions. Add `--compare` or `--history`. Library: `fetchFundingPositions()`.

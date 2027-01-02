@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Added historical funding stability analysis across all 10 exchanges, including daily variability, sign changes, streaks and pairwise differences (`--stability`, `fetchFundingStability()`).
+
 - Added live and historical funding estimates for long and short positions across all 10 exchanges, with comparisons between exchanges and JSON or CSV export (`--position`, `--positions`, `fetchFundingPositions()`).
 
 - Added offline analysis of NDJSON funding recordings with time-weighted statistics, gap detection, spread summaries and JSON or CSV export (`--analyse-recording`, `analyseFundingRecordings()`).

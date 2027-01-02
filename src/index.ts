@@ -35,3 +35,5 @@ export {
   parseFundingPosition, validateFundingPositions, fundingPositionsToCsv, FundingPositionInputError,
 } from "./positions.js";
 export type { FundingPosition, FundingPositionOptions, FundingPositionEstimate, FundingPositionRow, FundingPositionReport } from "./positions.js";
+export { fetchFundingStability, analyseFundingStability, resolveStabilityRange, fundingStabilityToCsv } from "./stability.js";
+export type { FundingStabilityOptions, FundingStabilityMarket, FundingStabilityPair, FundingStabilityReport } from "./stability.js";
